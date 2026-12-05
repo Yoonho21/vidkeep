@@ -215,25 +215,102 @@ function toolPlan(t, wingetOn) {
   return plan;
 }
 
+// ---------- 이미 설치된 브라우저 확장 찾기 ----------
+// Chromium 계열은 프로필의 Preferences에 압축 해제 확장의 폴더 경로가 남는다 (읽기만 한다)
+const EXT_ID = "cmojmnjkkojgjgelepmbfnoplljnmhhk";
+function chromiumBrowsers() {
+  const L = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], L].filter(Boolean);
+  const list = [
+    { name: "Chrome", data: "Google/Chrome/User Data", exe: "Google/Chrome/Application/chrome.exe", page: "chrome://extensions/" },
+    { name: "Brave", data: "BraveSoftware/Brave-Browser/User Data", exe: "BraveSoftware/Brave-Browser/Application/brave.exe", page: "brave://extensions/" },
+    { name: "Brave Origin", data: "BraveSoftware/Brave-Origin/User Data", exe: "BraveSoftware/Brave-Origin/Application/brave.exe", page: "brave://extensions/" },
+    { name: "Edge", data: "Microsoft/Edge/User Data", exe: "Microsoft/Edge/Application/msedge.exe", page: "edge://extensions/" },
+  ];
+  const out = [];
+  for (const b of list) {
+    const exe = roots.map((r) => path.join(r, b.exe)).find((p) => fs.existsSync(p));
+    if (!exe) continue;
+    const ud = path.join(L, b.data);
+    const installs = [];
+    let profiles = [];
+    try {
+      profiles = fs.readdirSync(ud).filter((d) => d === "Default" || /^Profile \d+$/.test(d));
+    } catch {}
+    for (const prof of profiles) {
+      for (const f of ["Secure Preferences", "Preferences"]) {
+        const e = readJson(path.join(ud, prof, f))?.extensions?.settings?.[EXT_ID];
+        if (e?.path) {
+          installs.push({ profile: prof, path: e.path });
+          break;
+        }
+      }
+    }
+    out.push({ ...b, exe, installs });
+  }
+  return out;
+}
+function firefoxInstalls() {
+  const dir = path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Mozilla", "Firefox", "Profiles");
+  const found = [];
+  try {
+    for (const prof of fs.readdirSync(dir)) {
+      const a = readJson(path.join(dir, prof, "extensions.json"))?.addons?.find((x) => x.id === "vidkeep@local.dev");
+      if (a) found.push({ profile: prof, version: a.version, active: a.active });
+    }
+  } catch {}
+  return found;
+}
+
 // ---------- 설치 ----------
+/** 내용이 같으면 건너뛰고, 다르면 덮어쓴다. 다른 프로그램이 잡고 있어 못 쓰면 경고만 모은다 */
+const copyWarnings = [];
+function copyIfChanged(s, d) {
+  try {
+    const a = fs.readFileSync(s);
+    try {
+      if (fs.statSync(d).size === a.length && fs.readFileSync(d).equals(a)) return;
+    } catch {}
+    fs.writeFileSync(d, a);
+  } catch (e) {
+    copyWarnings.push(`${d} (${e.code || e.message})`);
+  }
+}
+
+/**
+ * dst를 src와 같게 맞춘다. 폴더 자체는 지우지 않는다: 브라우저가 켜져 있으면 컴패니언이
+ * 이 폴더를 작업 폴더로 쓰고 있어 폴더 삭제가 EPERM으로 실패하기 때문이다. 파일은 덮어쓴다.
+ * keep: dst에만 있어도 지우지 않을 이름 (install.mjs가 만드는 등록 파일 등)
+ */
+function syncDir(src, dst, { files, keep = [] } = {}) {
+  fs.mkdirSync(dst, { recursive: true });
+  const names = files || fs.readdirSync(src);
+  for (const n of names) {
+    const s = path.join(src, n);
+    const d = path.join(dst, n);
+    if (fs.statSync(s).isDirectory()) syncDir(s, d);
+    else copyIfChanged(s, d);
+  }
+  for (const n of fs.readdirSync(dst)) {
+    if (names.includes(n) || keep.includes(n)) continue;
+    try {
+      fs.rmSync(path.join(dst, n), { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 function copyApp(src) {
   fs.mkdirSync(APP, { recursive: true });
   // 컴패니언: 등록 파일(vidkeep-host.cmd, manifests)은 install.mjs가 다시 만든다
   const comp = path.join(APP, "companion");
-  fs.rmSync(comp, { recursive: true, force: true });
-  fs.mkdirSync(comp, { recursive: true });
-  for (const f of COMPANION_FILES) fs.copyFileSync(path.join(here, f), path.join(comp, f));
-  // Chrome 확장 폴더: 통째로 바꾼다 (브라우저를 다시 켜면 새 버전을 읽는다)
+  syncDir(here, comp, { files: COMPANION_FILES, keep: ["vidkeep-host.cmd", "manifests"] });
+  // Chrome 확장 폴더 (브라우저를 다시 켜면 새 버전을 읽는다)
   const chrome = path.join(APP, "chrome");
-  fs.rmSync(chrome, { recursive: true, force: true });
-  fs.cpSync(src.chrome, chrome, { recursive: true });
+  syncDir(src.chrome, chrome);
   // Firefox 설치 파일
   const ffDir = path.join(APP, "firefox");
-  fs.rmSync(ffDir, { recursive: true, force: true });
-  if (src.xpi) {
-    fs.mkdirSync(ffDir, { recursive: true });
-    fs.copyFileSync(src.xpi, path.join(ffDir, path.basename(src.xpi)));
-  }
+  if (src.xpi) syncDir(path.dirname(src.xpi), ffDir, { files: [path.basename(src.xpi)] });
+  else fs.rmSync(ffDir, { recursive: true, force: true });
   // 압축을 푼 폴더 없이도 지울 수 있게 제거 파일을 둔다.
   // 실행 중에 이 폴더가 지워지므로, 먼저 TEMP에 복사본을 만들어 그쪽에서 실행한다 (경로는 고정으로 적어 둔다)
   const uninstallCmd = [
@@ -355,6 +432,11 @@ async function install() {
   showPlan(items);
   if (tools && !wingetOn && items.some((p) => p.action === "설치")) line("\n  ! winget이 없어 빠진 도구를 설치할 수 없어요. Microsoft Store에서 '앱 설치 관리자'를 설치한 뒤 다시 실행하세요.");
   if (DRY) {
+    line("\n  브라우저에 설치된 VidKeep:");
+    const target = path.join(APP, "chrome");
+    for (const b of chromiumBrowsers())
+      for (const w of b.installs) line(`   - ${b.name} (${w.profile}): ${samePath(w.path, target) ? "설치 폴더" : w.path}`);
+    for (const a of firefoxInstalls()) line(`   - Firefox (${a.profile}): v${a.version}${a.active ? "" : " (꺼짐)"}`);
     line("\n(--dry-run: 계획만 보여 줬어요)");
     return 0;
   }
@@ -375,6 +457,11 @@ async function install() {
   title("VidKeep 파일");
   const placed = copyApp(src);
   line(`  복사함: ${APP}`);
+  if (copyWarnings.length) {
+    line("  ! 다른 프로그램이 쓰고 있어 바꾸지 못한 파일이 있어요 (브라우저를 모두 끄고 설치.cmd를 다시 실행하세요):");
+    for (const w of copyWarnings) line(`     ${w}`);
+    results.push({ name: "파일 복사", ok: false, msg: `${copyWarnings.length}개 파일을 바꾸지 못함` });
+  }
   if (!has("--no-register")) {
     register(placed.comp);
     results.push({ name: "브라우저 등록", ok: true });
@@ -388,27 +475,49 @@ async function install() {
 
   // ---------- 브라우저 ----------
   title("브라우저");
-  const chromeExe = appPath("chrome.exe");
-  const firefoxExe = appPath("firefox.exe");
   const updated = !first && state.version !== src.version;
-  if (!first) {
-    line("  이미 설치한 브라우저는 브라우저를 완전히 껐다 켜면 새 버전이 적용돼요.");
-    line("   - Chrome·Edge·Brave: 다시 켜기만 하면 돼요 (또는 확장 관리 페이지에서 VidKeep의 새로고침 버튼).");
-    if (updated && placed.xpi) line("   - Firefox: 아래에서 설치 창을 열어 '추가'를 누르면 새 버전으로 바뀌어요.");
-  }
   if (!has("--no-browser")) {
-    if (chromeExe && (await ask(`  Chrome에 확장을 ${first ? "설치" : "다시 설치"}하도록 확장 관리 페이지를 열까요?`, first))) {
-      toClipboard(placed.chrome);
-      openDetached(chromeExe, ["chrome://extensions/"]);
+    const chromium = chromiumBrowsers();
+    let copied = false;
+    const guide = (b, replace) => {
+      if (!copied) toClipboard(placed.chrome), (copied = true);
+      openDetached(b.exe, [b.page]);
       line("   1) 오른쪽 위 '개발자 모드'를 켭니다.");
       line("   2) '압축해제된 확장 프로그램을 로드합니다'를 누릅니다.");
       line("   3) 폴더 선택 창의 주소 칸에 Ctrl+V(폴더 경로를 복사해 뒀어요) → '폴더 선택'.");
       line(`      폴더: ${placed.chrome}`);
-      line("   Edge(edge://extensions), Brave(brave://extensions)도 같은 폴더로 설치할 수 있어요.");
+      if (replace) line("   기존 VidKeep은 지우지 말고 새 폴더를 고르세요. 같은 확장이라 새 폴더로 바뀌고 보통 설정·기록도 남아요. VidKeep이 두 개 보이면 옛 것을 지우세요.");
+    };
+    for (const b of chromium) {
+      const where = b.installs;
+      if (!where.length) continue;
+      const elsewhere = where.filter((w) => !samePath(w.path, placed.chrome));
+      if (!elsewhere.length) {
+        line(`  ${b.name}: 설치 폴더에서 불러오는 중이에요. 브라우저를 완전히 껐다 켜면 v${src.version}이 적용돼요.`);
+        continue;
+      }
+      line(`  ${b.name}: 다른 폴더에서 불러오는 중이에요 (${elsewhere.map((w) => `${w.profile} ← ${w.path}`).join(", ")}).`);
+      line("   이 폴더는 설치 프로그램이 업데이트하지 않아요. 설치 폴더로 바꾸면 앞으로 껐다 켜기만 해도 업데이트돼요.");
+      if (await ask(`  ${b.name} 확장 관리 페이지를 열어 설치 폴더로 바꿀까요?`, true)) guide(b, true);
     }
-    if (firefoxExe && placed.xpi && (await ask("  Firefox에 확장 설치 창을 열까요?", first || updated))) {
-      openDetached(firefoxExe, [placed.xpi]);
-      line("   Firefox 창에서 '추가'를 누르세요.");
+    if (!chromium.some((b) => b.installs.length)) {
+      const b = chromium.find((x) => x.name === "Chrome") || chromium[0];
+      if (b && (await ask(`  ${b.name}에 확장을 설치하도록 확장 관리 페이지를 열까요?`, first))) {
+        guide(b, false);
+        line("   Edge·Brave도 각 브라우저의 확장 관리 페이지에서 같은 폴더로 설치할 수 있어요.");
+      }
+    }
+    const firefoxExe = appPath("firefox.exe");
+    if (firefoxExe && placed.xpi) {
+      const ff = firefoxInstalls();
+      if (ff.length && ff.every((a) => a.version === src.version && a.active)) line(`  Firefox: 이미 v${src.version}이 설치되어 있어요.`);
+      else {
+        if (ff.length) line(`  Firefox: v${ff.map((a) => a.version).join(", ")} 설치되어 있어요. 설치 창에서 '추가'를 누르면 v${src.version}으로 바뀌어요.`);
+        if (await ask("  Firefox에 확장 설치 창을 열까요?", first || updated || ff.length > 0)) {
+          openDetached(firefoxExe, [placed.xpi]);
+          line("   Firefox 창에서 '추가'를 누르세요.");
+        }
+      }
     }
   }
 

@@ -73,7 +73,7 @@ VidKeep-<버전>\
 | Node.js | `설치.cmd`가 winget으로 설치 (물어봄) | 18 미만일 때만 올림 |
 | 컴패니언·확장 파일 | `%LOCALAPPDATA%\VidKeep\app`에 복사·등록 | 덮어쓰기 (압축을 푼 폴더는 지워도 됨) |
 | Claude Code / Claude Desktop | MCP 서버 등록 | 경로가 다르면 고침 |
-| 브라우저 | Chrome 확장 관리 페이지·Firefox 설치 창을 열고 폴더 경로를 클립보드에 복사 | 브라우저를 다시 켜면 새 버전 |
+| 브라우저 | Chrome 확장 관리 페이지·Firefox 설치 창을 열고 폴더 경로를 클립보드에 복사 | 브라우저를 다시 켜면 새 버전. 다른 폴더에서 불러온 VidKeep이 있으면(Chrome·Brave·Brave Origin·Edge 프로필을 읽어 확인) 설치 폴더로 바꾸도록 안내 |
 
 - 업데이트 하나가 실패해도 멈추지 않고 끝에 실패 항목만 알려 줍니다. 같은 파일을 다시 실행해도 됩니다.
 - Chrome은 웹 스토어 밖 확장을 자동 설치할 수 없어 "개발자 모드 → 압축해제된 확장 프로그램 로드"는 직접 해야 합니다(처음 한 번). Firefox도 "추가" 버튼은 직접 누릅니다.
@@ -86,7 +86,7 @@ VidKeep-<버전>\
 공개 빌드에는 유튜브가 없습니다. 개인용 빌드(`npm run build:personal` → `dist-personal/`)는 이 PC의 yt-dlp를 컴패니언으로 연결해 유튜브를 받습니다. 원본 Video DownloadHelper의 컴패니언 앱과 같은 구조(브라우저 네이티브 메시징)입니다.
 
 1. yt-dlp, ffmpeg, deno, Node.js가 설치돼 있어야 합니다 (`winget install yt-dlp.yt-dlp Gyan.FFmpeg DenoLand.Deno`).
-2. `companion\install.cmd`를 더블클릭합니다. 현재 사용자 레지스트리(HKCU)에 Chrome·Brave·Edge·Firefox용 등록만 하고 관리자 권한은 쓰지 않습니다. 해제: `npm run companion:uninstall`.
+2. `companion\install.cmd`를 더블클릭합니다. 현재 사용자 레지스트리(HKCU)에 Chrome·Brave·Brave Origin·Edge·Firefox용 등록만 하고 관리자 권한은 쓰지 않습니다. 해제: `npm run companion:uninstall`.
 3. 브라우저를 완전히 껐다 켭니다.
 4. 유튜브 영상(일반·Shorts·youtu.be·뮤직)을 열면 VidKeep 목록에 화질이 나옵니다. 받은 파일은 `다운로드\VidKeep`에 바로 저장됩니다.
 

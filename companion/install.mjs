@@ -1,7 +1,7 @@
 // VidKeep 컴패니언 등록 (Windows, 현재 사용자만). 관리자 권한 불필요.
 //  - companion/vidkeep-host.cmd 생성 (node 경로 고정)
 //  - 브라우저별 네이티브 메시징 매니페스트 작성
-//  - HKCU 레지스트리에 등록: Chrome, Brave, Edge, Firefox
+//  - HKCU 레지스트리에 등록: Chrome, Brave, Brave Origin, Edge, Firefox
 // 해제: node companion/install.mjs --uninstall
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,6 +17,7 @@ const uninstall = process.argv.includes("--uninstall");
 const REG = {
   chrome: `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NAME}`,
   brave: `HKCU\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\${NAME}`,
+  braveOrigin: `HKCU\\Software\\BraveSoftware\\Brave-Origin\\NativeMessagingHosts\\${NAME}`,
   edge: `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${NAME}`,
   firefox: `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${NAME}`,
 };
@@ -50,6 +51,7 @@ const set = (key, file) => {
 };
 set(REG.chrome, chromeMan);
 set(REG.brave, chromeMan);
+set(REG.braveOrigin, chromeMan);
 set(REG.edge, chromeMan);
 set(REG.firefox, firefoxMan);
 console.log(`\n완료. Chrome/Brave 확장 ID: ${chromeId}, Firefox: ${FIREFOX_ID}`);
