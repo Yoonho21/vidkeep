@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VidKeep</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="sticky-head">
+      <header class="top">
+        <img class="logo" src="../icons/32.png" alt="" width="20" height="20" />
+        <h1>VidKeep</h1>
+        <span class="spacer"></span>
+        <button class="icon" id="btn-panel" title="옆 패널로 열기" aria-label="옆 패널로 열기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></svg>
+        </button>
+        <button class="icon" id="btn-settings" title="설정" aria-label="설정" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+        </button>
+      </header>
+      <nav class="tabs" role="tablist" aria-label="화면">
+        <button role="tab" id="tab-media" data-tab="media" aria-controls="panel-media">찾은 영상 <span class="tab-count" id="media-count"></span></button>
+        <button role="tab" id="tab-jobs" data-tab="jobs" aria-controls="panel-jobs">다운로드 <span class="tab-count" id="job-count"></span></button>
+        <button role="tab" id="tab-queue" data-tab="queue" aria-controls="panel-queue">대기열 <span class="tab-count" id="queue-count"></span></button>
+      </nav>
+    </div>
+
+    <section id="settings" class="settings" hidden>
+      <div class="group">
+        <h2>저장</h2>
+        <label class="check"><input type="checkbox" data-key="saveAs" /> 다운로드 전에 저장 위치 묻기</label>
+        <label class="row"><span>기본 하위 폴더 (다운로드 폴더 안)</span><input type="text" data-key="subfolder" placeholder="VidKeep" /></label>
+        <label class="row"><span>영상 형식</span>
+          <select data-key="container"><option value="mp4">MP4</option><option value="mkv">MKV</option></select>
+        </label>
+      </div>
+      <div class="group">
+        <h2>속도</h2>
+        <label class="row"><span>동시 다운로드 수</span><input type="number" min="1" max="8" data-key="maxConcurrent" /></label>
+        <label class="row"><span>영상 하나당 동시 조각 수</span><input type="number" min="1" max="12" data-key="segmentConcurrency" /></label>
+      </div>
+      <div class="group">
+        <h2>감지</h2>
+        <label class="row"><span>선호 음성 언어</span><input type="text" data-key="preferredAudioLang" placeholder="ko" maxlength="10" /></label>
+        <label class="row"><span>무시할 작은 파일 (KB 미만)</span><input type="number" min="0" data-key="minSizeKB" /></label>
+      </div>
+      <div class="group">
+        <h2>알림</h2>
+        <label class="check"><input type="checkbox" data-key="notify" /> 완료·실패 알림 보내기</label>
+      </div>
+      <div class="group" id="ai-group" hidden>
+        <h2>AI 연결 (MCP)</h2>
+        <label class="check"><input type="checkbox" data-key="aiControl" /> AI 도구가 VidKeep을 쓰도록 허용</label>
+        <p class="ai-status" id="ai-status"></p>
+        <div class="ai-cmd" id="ai-cmd-box" hidden>
+          <code id="ai-cmd"></code>
+          <button class="btn" id="btn-ai-copy" title="등록 명령 복사">복사</button>
+        </div>
+      </div>
+      <p class="note">DRM(Widevine, PlayReady, FairPlay 등)으로 보호된 영상은 받을 수 없습니다. 저작권자가 허락했거나 내려받을 권리가 있는 영상만 저장하세요.</p>
+      <p class="note version" id="version"></p>
+    </section>
+
+    <main>
+      <div id="eme-warning" class="banner warn" hidden>이 페이지는 DRM(EME)을 사용합니다. 암호화된 영상은 받을 수 없으며, 표시된 항목 중 일부는 실패할 수 있습니다.</div>
+
+      <section id="panel-media" role="tabpanel" aria-labelledby="tab-media">
+        <div class="section-head">
+          <h2>이 페이지에서 찾은 영상</h2>
+          <span class="head-actions">
+            <button class="text" id="btn-queue-all" title="받을 수 있는 영상을 모두 대기열에 담습니다">모두 담기</button>
+            <button class="text" id="btn-rescan" title="페이지를 새로고침해 다시 찾습니다">다시 찾기</button>
+          </span>
+        </div>
+        <ul id="media" class="list"></ul>
+        <div id="media-empty" class="empty" hidden>
+          <p>아직 찾은 영상이 없습니다.</p>
+          <p class="hint">영상을 재생하면 대부분 바로 나타납니다. 재생해도 안 보이면 "다시 찾기"를 눌러 보세요.</p>
+        </div>
+      </section>
+
+      <section id="panel-queue" role="tabpanel" aria-labelledby="tab-queue" hidden>
+        <div class="section-head">
+          <h2>대기열 <span class="count" id="queue-size"></span></h2>
+          <button class="text" id="btn-queue-clear">모두 비우기</button>
+        </div>
+        <ul id="queue" class="list"></ul>
+        <div id="queue-empty" class="empty" hidden>
+          <p>대기열이 비어 있습니다.</p>
+          <p class="hint">찾은 영상에서 "＋ 대기열"을 누르면 여기에 쌓입니다. 다른 탭이나 사이트의 영상도 함께 담을 수 있습니다.</p>
+        </div>
+        <div id="queue-footer" class="queue-footer" hidden>
+          <span class="hint" id="queue-hint"></span>
+          <button class="btn primary" id="btn-queue-start2">모두 받기</button>
+        </div>
+      </section>
+
+      <section id="panel-jobs" role="tabpanel" aria-labelledby="tab-jobs" hidden>
+        <div class="toolbar">
+          <input type="search" id="job-search" placeholder="기록 검색 (제목)" aria-label="기록 검색" />
+          <select id="job-filter" aria-label="상태로 거르기">
+            <option value="all">전체</option>
+            <option value="active">진행 중</option>
+            <option value="done">완료</option>
+            <option value="failed">실패·취소</option>
+          </select>
+          <select id="job-sort" aria-label="정렬">
+            <option value="new">최신순</option>
+            <option value="old">오래된순</option>
+            <option value="name">이름순</option>
+          </select>
+        </div>
+        <div class="section-head">
+          <h2 id="jobs-summary"></h2>
+          <button class="text" id="btn-clear">끝난 항목 지우기</button>
+        </div>
+        <ul id="jobs" class="list"></ul>
+        <div id="jobs-empty" class="empty small" hidden>다운로드 기록이 없습니다.</div>
+      </section>
+    </main>
+
+    <div id="qbar" class="qbar" hidden>
+      <span class="qcount"><i id="qbar-n">0</i>대기열</span>
+      <span class="hint" id="qbar-hint"></span>
+      <span class="spacer"></span>
+      <button class="text" id="btn-qbar-view">보기</button>
+      <button class="btn primary" id="btn-queue-start">모두 받기</button>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

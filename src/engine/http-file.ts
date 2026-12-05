@@ -1,0 +1,180 @@
+// 단일 파일(MP4 등) 받기.
+//  - 서버가 Range를 지원하면 파일을 여러 조각으로 나눠 동시에 받는다 (연결당 속도 제한을 피함).
+//  - 지원하지 않으면 연결 하나로 스트리밍하고, 끊기면 Range로 이어받는다.
+import type { HeaderList } from "../shared/types";
+import { sleep } from "../shared/util";
+import { AbortedError, fetchBytes, HttpError } from "./fetcher";
+import type { SinkFile } from "./opfs";
+
+export interface HttpFileOpts {
+  headers: HeaderList;
+  signal: AbortSignal;
+  /** 동시 연결 수 (1이면 나눠 받지 않음) */
+  connections: number;
+  onBytes: (n: number) => void;
+  onPercent: (p: number) => void;
+}
+
+/** 처음 확인용으로 받는 앞부분 크기 */
+const PROBE = 256 * 1024;
+const MIN_PIECE = 512 * 1024;
+const MAX_PIECE = 8 * 1024 * 1024;
+
+export function pieceSize(remaining: number, connections: number) {
+  return Math.min(MAX_PIECE, Math.max(MIN_PIECE, Math.ceil(remaining / (connections * 4))));
+}
+
+function makeHeaders(list: HeaderList, range?: string) {
+  const h = new Headers();
+  for (const [k, v] of list) {
+    try {
+      h.set(k, v);
+    } catch {
+      /* 브라우저가 막는 헤더는 건너뛴다 */
+    }
+  }
+  if (range) h.set("Range", range);
+  return h;
+}
+
+/** 응답 본문을 정체 감시와 함께 읽어 sink에 이어 쓴다 */
+async function pump(res: Response, sink: SinkFile, at: number, ac: AbortController, stallMs: number, onChunk: (n: number) => void) {
+  let stall: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(stall);
+    stall = setTimeout(() => ac.abort(), stallMs);
+  };
+  arm();
+  try {
+    if (!res.body) {
+      const b = new Uint8Array(await res.arrayBuffer());
+      sink.write(b, at);
+      onChunk(b.length);
+      return b.length;
+    }
+    const reader = res.body.getReader();
+    let n = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      arm();
+      sink.write(value, at + n);
+      n += value.length;
+      onChunk(value.length);
+    }
+    return n;
+  } finally {
+    clearTimeout(stall);
+  }
+}
+
+export async function downloadHttpFile(url: string, sink: SinkFile, o: HttpFileOpts): Promise<void> {
+  const conns = Math.max(1, Math.min(16, Math.floor(o.connections)));
+  if (conns > 1) {
+    const first = await probe(url, sink, o);
+    if (first.kind === "parallel") return parallelRest(url, sink, o, conns, first.total);
+    if (first.kind === "done") return;
+    // 서버가 Range를 무시했거나 확인에 실패했다: 연결 하나로 받는다
+  }
+  return sequential(url, sink, o);
+}
+
+type ProbeResult = { kind: "parallel"; total: number } | { kind: "done" } | { kind: "sequential" };
+
+/** 앞부분을 Range로 요청해 나눠 받기가 가능한지 본다. 받은 앞부분은 그대로 파일에 쓴다 */
+async function probe(url: string, sink: SinkFile, o: HttpFileOpts): Promise<ProbeResult> {
+  const ac = new AbortController();
+  const sig = AbortSignal.any([o.signal, ac.signal]);
+  try {
+    const res = await fetch(url, { headers: makeHeaders(o.headers, `bytes=0-${PROBE - 1}`), signal: sig, credentials: "include", cache: "no-store" });
+    if (!res.ok) {
+      res.body?.cancel().catch(() => {});
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 && res.status !== 416) throw new HttpError(res.status, url);
+      return { kind: "sequential" };
+    }
+    const cr = res.headers.get("content-range")?.match(/^bytes\s+0-(\d+)\/(\d+)$/i);
+    if (res.status !== 206 || !cr || res.headers.get("content-encoding")) {
+      res.body?.cancel().catch(() => {});
+      return { kind: "sequential" };
+    }
+    const total = Number(cr[2]);
+    const expect = Number(cr[1]) + 1;
+    const got = await pump(res, sink, 0, ac, 30000, (n) => o.onBytes(n));
+    if (got !== expect) {
+      sink.truncate(0);
+      return { kind: "sequential" };
+    }
+    o.onPercent((got / total) * 100);
+    return got >= total ? { kind: "done" } : { kind: "parallel", total };
+  } catch (e) {
+    if (o.signal.aborted) throw new AbortedError();
+    if (e instanceof HttpError) throw e;
+    sink.truncate(0);
+    return { kind: "sequential" };
+  }
+}
+
+/** 확인용 앞부분 뒤의 나머지를 조각으로 나눠 동시에 받는다 */
+async function parallelRest(url: string, sink: SinkFile, o: HttpFileOpts, conns: number, total: number) {
+  const start = Math.min(PROBE, total);
+  const size = pieceSize(total - start, conns);
+  const pieces: { offset: number; length: number }[] = [];
+  for (let off = start; off < total; off += size) pieces.push({ offset: off, length: Math.min(size, total - off) });
+
+  const ac = new AbortController();
+  const signal = AbortSignal.any([o.signal, ac.signal]);
+  let written = start;
+  let nextPiece = 0;
+  const worker = async () => {
+    while (nextPiece < pieces.length) {
+      const p = pieces[nextPiece++];
+      let data: Uint8Array | undefined;
+      for (let attempt = 0; ; attempt++) {
+        data = await fetchBytes(url, { headers: o.headers, signal, onBytes: o.onBytes }, p);
+        if (data.length === p.length) break;
+        if (attempt >= 2) throw new Error(`조각 크기가 맞지 않습니다 (${data.length}/${p.length})`);
+        await sleep(500);
+      }
+      sink.write(data, p.offset);
+      written += p.length;
+      o.onPercent((written / total) * 100);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(conns, pieces.length) }, worker));
+  } catch (e) {
+    ac.abort();
+    if (o.signal.aborted) throw new AbortedError();
+    throw e;
+  }
+  if (sink.size !== total) throw new Error(`받은 크기가 맞지 않습니다 (${sink.size}/${total})`);
+}
+
+/** 연결 하나로 스트리밍. 끊기면 Range로 이어받는다 */
+async function sequential(url: string, sink: SinkFile, o: HttpFileOpts) {
+  let total: number | undefined;
+  let failures = 0;
+  for (;;) {
+    if (o.signal.aborted) throw new AbortedError();
+    const ac = new AbortController();
+    const signal = AbortSignal.any([o.signal, ac.signal]);
+    try {
+      const res = await fetch(url, { headers: makeHeaders(o.headers, sink.size > 0 ? `bytes=${sink.size}-` : undefined), signal, credentials: "include", cache: "no-store" });
+      if (!res.ok) throw new HttpError(res.status, url);
+      if (sink.size > 0 && res.status !== 206) throw new Error("서버가 이어받기를 지원하지 않습니다");
+      const cr = res.headers.get("content-range")?.match(/\/(\d+)$/);
+      total = cr ? Number(cr[1]) : total ?? (Number(res.headers.get("content-length")) || undefined);
+      await pump(res, sink, sink.size, ac, 30000, (n) => {
+        o.onBytes(n);
+        if (total) o.onPercent((sink.size / total) * 100);
+      });
+      if (total && sink.size < total) throw new Error("연결이 중간에 끊겼습니다");
+      return;
+    } catch (e: any) {
+      if (o.signal.aborted) throw new AbortedError();
+      if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) throw e;
+      if (++failures > 5) throw e;
+      await sleep(Math.min(1000 * 2 ** failures, 10000));
+    }
+  }
+}

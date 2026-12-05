@@ -1,0 +1,46 @@
+{
+  "name": "vidkeep",
+  "version": "0.3.3",
+  "private": true,
+  "description": "DRM 없는 웹 영상(HLS, DASH, MP4)을 감지해 저장하는 Chrome/Firefox 확장 프로그램",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint:firefox": "web-ext lint --source-dir dist/firefox",
+    "package": "node build.mjs && web-ext build --source-dir dist/firefox --artifacts-dir release --filename vidkeep-firefox-{version}.zip --overwrite-dest && node scripts/zip-chrome.mjs",
+    "run:firefox": "web-ext run --source-dir dist/firefox --target firefox-desktop",
+    "test:server": "node test/server.mjs",
+    "test:e2e": "node test/e2e-chrome.mjs && node test/e2e-firefox.mjs",
+    "test:e2e:chrome": "node test/e2e-chrome.mjs",
+    "test:e2e:firefox": "node test/e2e-firefox.mjs",
+    "sign:firefox": "node scripts/sign-firefox.mjs",
+    "build:personal": "node build.mjs --personal",
+    "sign:personal": "node scripts/sign-firefox.mjs --personal",
+    "companion:install": "node companion/install.mjs",
+    "companion:uninstall": "node companion/install.mjs --uninstall",
+    "test:e2e:queue": "node test/e2e-queue.mjs",
+    "test:e2e:savefirst": "node test/e2e-savefirst.mjs",
+    "test:e2e:youtube": "node test/e2e-youtube.mjs",
+    "test:e2e:mcp": "node test/e2e-mcp.mjs",
+    "mcp": "node companion/mcp.mjs",
+    "setup": "node companion/setup.mjs",
+    "bundle": "node scripts/bundle.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@imput/libav.js-remux-cli": "^6.8.7",
+    "m3u8-parser": "^7.2.0",
+    "mpd-parser": "^1.3.1",
+    "mux.js": "^6.3.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/firefox-webext-browser": "^120.0.4",
+    "esbuild": "^0.24.2",
+    "playwright": "^1.49.1",
+    "selenium-webdriver": "^4.27.0",
+    "typescript": "^5.7.2",
+    "web-ext": "^10.9.0"
+  }
+}

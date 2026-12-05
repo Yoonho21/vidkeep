@@ -1,0 +1,4 @@
+{
+  "extName": { "message": "VidKeep - Video Downloader" },
+  "extDesc": { "message": "Finds DRM-free videos (HLS, DASH, MP4) on web pages and saves them in the quality you choose, merging video and audio automatically." }
+}

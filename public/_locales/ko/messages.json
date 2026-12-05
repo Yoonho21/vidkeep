@@ -1,0 +1,4 @@
+{
+  "extName": { "message": "VidKeep - 영상 다운로더" },
+  "extDesc": { "message": "웹 페이지의 DRM 없는 영상(HLS, DASH, MP4)을 찾아 화질을 골라 저장합니다. 영상과 음성을 자동으로 합칩니다." }
+}
