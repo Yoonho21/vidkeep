@@ -15,7 +15,9 @@ import {
   downloadsDir,
   ensureDir,
   freeBase,
+  isOpenableMedia,
   killTree,
+  redactUrls,
   mcpPipeName,
   progressTracker,
   runYtdlp,
@@ -26,11 +28,17 @@ import {
   ytdlpVersion,
 } from "./lib.mjs";
 
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 const LOG = path.join(os.tmpdir(), "vidkeep-companion.log");
+const LOG_MAX = 1024 * 1024;
 const log = (...a) => {
   try {
-    fs.appendFileSync(LOG, `[${new Date().toISOString()}] ${a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
+    // 1MB를 넘으면 예전 기록을 .old로 넘기고 새로 쓴다 (기록은 최대 약 2MB)
+    try {
+      if (fs.statSync(LOG).size > LOG_MAX) fs.renameSync(LOG, LOG + ".old");
+    } catch {}
+    const line = a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ");
+    fs.appendFileSync(LOG, `[${new Date().toISOString()}] ${redactUrls(line)}\n`);
   } catch {}
 };
 
@@ -114,7 +122,9 @@ function chosenTarget(p) {
   const dir = norm(path.dirname(String(p)));
   return store.folders.some((f) => norm(f) === dir);
 }
-const allowedToOpen = (p) => insideDownloads(p) || store.targets.some((x) => norm(x) === norm(p));
+// 시험용: 지정하면 "열기"가 앱을 띄우지 않고 이 파일에 경로만 적는다
+const TEST_OPEN_LOG = process.env.VIDKEEP_TEST_OPEN_LOG && path.isAbsolute(process.env.VIDKEEP_TEST_OPEN_LOG) ? process.env.VIDKEEP_TEST_OPEN_LOG : undefined;
+const allowedPlace =(p) => insideDownloads(p) || store.targets.some((x) => norm(x) === norm(p));
 
 const EXT_LABEL = { mp4: "MP4 동영상", mkv: "MKV 동영상", webm: "WebM 동영상", m4a: "M4A 음성", mp3: "MP3 음성", ts: "TS 동영상", mov: "MOV 동영상" };
 const PICK_PS = `
@@ -392,9 +402,14 @@ async function handle(req) {
     case "open":
     case "reveal": {
       const p = String(req.path || "");
-      if (!allowedToOpen(p) || !fs.existsSync(p)) throw new Error("파일을 찾을 수 없습니다.");
-      if (req.cmd === "open") spawn("cmd.exe", ["/c", "start", '""', `"${p}"`], { windowsVerbatimArguments: true, detached: true, stdio: "ignore", windowsHide: true }).unref();
-      else spawn("explorer.exe", [`/select,"${p}"`], { windowsVerbatimArguments: true, detached: true, stdio: "ignore" }).unref();
+      if (!path.isAbsolute(p) || !allowedPlace(p) || !fs.existsSync(p) || !fs.statSync(p).isFile()) throw new Error("파일을 찾을 수 없습니다.");
+      if (req.cmd === "open") {
+        // 기본 앱으로 여는 것은 VidKeep이 만드는 영상·음성 형식만 (실행 파일 등은 거부)
+        if (!isOpenableMedia(p)) throw new Error("영상·음성 파일만 열 수 있습니다.");
+        // cmd를 거치지 않는다: cmd는 따옴표 안에서도 %VAR%를 바꾸므로 제목에 %가 있으면 다른 경로가 된다
+        if (TEST_OPEN_LOG) fs.appendFileSync(TEST_OPEN_LOG, p + "\n");
+        else spawn("explorer.exe", [p], { detached: true, stdio: "ignore" }).unref();
+      } else spawn("explorer.exe", [`/select,"${p}"`], { windowsVerbatimArguments: true, detached: true, stdio: "ignore" }).unref();
       return true;
     }
     default:

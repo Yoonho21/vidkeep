@@ -103,6 +103,48 @@ export function freeBase(dir, base) {
   for (let n = 2; ; n++) if (!taken(`${base} (${n})`)) return `${base} (${n})`;
 }
 
+// ---------- 안전 확인 ----------
+/** 기록용: 주소의 ? # 뒤(임시 접근 토큰 등)를 가린다 */
+export function redactUrls(s) {
+  return String(s).replace(/(https?:\/\/[^\s?#"']+)[?#][^\s"']*/gi, "$1?…");
+}
+
+/** 기본 앱으로 열어도 되는 형식: VidKeep이 만드는 영상·음성뿐 */
+const OPENABLE = new Set([".mp4", ".m4v", ".mkv", ".webm", ".mov", ".ts", ".m4a", ".mp3", ".aac", ".opus", ".ogg", ".flac", ".wav"]);
+export function isOpenableMedia(p) {
+  return OPENABLE.has(path.extname(String(p)).toLowerCase());
+}
+
+/**
+ * AI가 고른 저장 폴더를 확인한다. 사용자 폴더 아래나 C: 이외의 드라이브만 허용하고,
+ * Windows·Program Files·시작프로그램·AppData처럼 프로그램이 읽어 실행하는 곳은 막는다.
+ * 통과하면 정규화한 절대 경로를, 아니면 오류를 던진다.
+ */
+export function checkOutFolder(folder) {
+  const raw = String(folder || "");
+  if (!path.isAbsolute(raw) || raw.startsWith("\\\\")) throw new Error("folder는 이 PC의 절대 경로여야 합니다 (예: D:\\Videos).");
+  const dir = path.resolve(raw);
+  const low = dir.toLowerCase() + path.sep;
+  const under = (base) => !!base && low.startsWith(path.resolve(base).toLowerCase() + path.sep);
+  const sysDrive = (process.env.SystemDrive || "C:").toLowerCase();
+  const home = os.homedir();
+  // 사용자 임시 폴더(%TEMP%) 아래는 자동 실행되는 곳이 아니므로 허용한다 (AppData 안이지만 예외)
+  if (under(os.tmpdir())) return dir;
+  const blocked = [
+    process.env.SystemRoot || "C:\\Windows",
+    process.env.ProgramFiles,
+    process.env["ProgramFiles(x86)"],
+    process.env.ProgramData,
+    process.env.APPDATA,
+    process.env.LOCALAPPDATA,
+    path.join(home, "AppData"),
+  ];
+  if (blocked.some(under) || /\\start menu\\programs\\startup\\/i.test(low)) throw new Error(`이 폴더에는 저장할 수 없습니다: ${dir} (시스템·프로그램 폴더)`);
+  const onSysDrive = low.startsWith(sysDrive + "\\");
+  if (onSysDrive && !under(home)) throw new Error(`C 드라이브에서는 사용자 폴더(${home}) 아래에만 저장할 수 있습니다.`);
+  return dir;
+}
+
 // ---------- yt-dlp 실행 ----------
 export function runYtdlp(args, { onLine, detached = false } = {}) {
   if (!tools.ytdlp) throw new Error("yt-dlp를 찾을 수 없습니다. 'winget install yt-dlp.yt-dlp'로 설치하세요.");

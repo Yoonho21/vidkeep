@@ -110,8 +110,11 @@ function scheduleUiPush(_tabId?: number) {
     }
   }, 120);
 }
+/** 확장 자체 페이지(팝업·사이드 패널)에서 온 것인가. 콘텐츠 스크립트는 웹 페이지 주소를 가진다 */
+const fromExtensionPage = (url: string | undefined) => !!url && url.startsWith(api.runtime.getURL(""));
+
 api.runtime.onConnect.addListener((port) => {
-  if (port.name !== "ui") return;
+  if (port.name !== "ui" || !fromExtensionPage(port.sender?.url)) return;
   ports.set(port, -1);
   port.onMessage.addListener(async (msg: any) => {
     if (msg?.type === "subscribe") {
@@ -210,6 +213,11 @@ api.runtime.onMessage.addListener((msg: any, sender, reply) => {
     return;
   }
   if (typeof msg.type === "string" && msg.type.startsWith("ui.")) {
+    // 다운로드·파일 열기 같은 요청은 확장 페이지에서만 받는다 (웹 페이지 쪽 스크립트가 보내면 거부)
+    if (!fromExtensionPage(sender.url)) {
+      reply({ ok: false, error: "허용되지 않은 요청입니다." });
+      return;
+    }
     handleUi(msg as UiRequest).then(
       (r) => reply({ ok: true, result: r }),
       (e) => reply({ ok: false, error: String(e?.message ?? e) }),

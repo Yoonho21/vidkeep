@@ -23,6 +23,7 @@
     "test:e2e:savefirst": "node test/e2e-savefirst.mjs",
     "test:e2e:youtube": "node test/e2e-youtube.mjs",
     "test:e2e:mcp": "node test/e2e-mcp.mjs",
+    "test:safety": "node test/test-safety.mjs",
     "mcp": "node companion/mcp.mjs",
     "setup": "node companion/setup.mjs",
     "bundle": "node scripts/bundle.mjs"

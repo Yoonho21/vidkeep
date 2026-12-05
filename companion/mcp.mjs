@@ -19,6 +19,7 @@ import {
   cleanupPartial,
   downloadArgs,
   downloadsDir,
+  checkOutFolder,
   ensureDir,
   killTree,
   mcpPipeName,
@@ -216,11 +217,20 @@ function checkUrl(url) {
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("http(s) 주소만 받을 수 있습니다.");
   return u.href;
 }
+// 쿠키를 가져올 브라우저 이름만 받는다 (yt-dlp는 "이름:프로필 경로"도 받지만 경로 지정은 막는다)
+const COOKIE_BROWSERS = ["firefox", "chrome", "chromium", "edge", "brave", "opera", "vivaldi", "whale"];
+function checkCookies(b) {
+  if (b === undefined || b === null || b === "") return undefined;
+  const name = String(b).toLowerCase();
+  if (!COOKIE_BROWSERS.includes(name)) throw new Error(`cookiesFromBrowser는 ${COOKIE_BROWSERS.join(", ")} 중 하나여야 합니다.`);
+  return name;
+}
 
 async function urlInfo({ url, cookiesFromBrowser }) {
   const href = checkUrl(url);
   const args = ["-J", "--no-warnings", "--flat-playlist", "--skip-download"];
-  if (cookiesFromBrowser) args.push("--cookies-from-browser", String(cookiesFromBrowser));
+  const cookies = checkCookies(cookiesFromBrowser);
+  if (cookies) args.push("--cookies-from-browser", cookies);
   const j = JSON.parse(await runYtdlp([...args, href]).done);
   if (j._type === "playlist") {
     const entries = j.entries || [];
@@ -252,14 +262,13 @@ function urlDownload({ url, maxHeight, audioOnly, container = "mp4", folder, sub
   const href = checkUrl(url);
   if (container !== "mp4" && container !== "mkv") throw new Error("container는 mp4 또는 mkv여야 합니다.");
   let outDir;
-  if (folder) {
-    if (!path.isAbsolute(String(folder))) throw new Error("folder는 절대 경로여야 합니다 (예: D:\\Videos).");
-    outDir = path.resolve(String(folder));
-  } else outDir = path.join(downloadsDir(), safeSub(subfolder ?? "VidKeep") || "VidKeep");
+  // AI가 고른 폴더는 사용자 폴더·다른 드라이브만 (시스템·시작프로그램 폴더 등은 거부)
+  if (folder) outDir = checkOutFolder(folder);
+  else outDir = path.join(downloadsDir(), safeSub(subfolder ?? "VidKeep") || "VidKeep");
   ensureDir(outDir);
   const base = filename ? safeName(String(filename).replace(/\.(mp4|mkv|webm|m4a|mp3)$/i, "")) : undefined;
   const template = base ? undefined : playlist ? "%(playlist_index)03d - %(title)s" : "%(title)s";
-  const args = downloadArgs({ outDir, base: base ?? "video", template, height: maxHeight, audioOnly: !!audioOnly, container, playlist: !!playlist, cookiesFromBrowser });
+  const args = downloadArgs({ outDir, base: base ?? "video", template, height: maxHeight, audioOnly: !!audioOnly, container, playlist: !!playlist, cookiesFromBrowser: checkCookies(cookiesFromBrowser) });
   args.push("--print", "before_dl:VKTITLE %(title)s", href);
 
   const id = `u${directSeq++}`;
@@ -464,7 +473,7 @@ const TOOLS = [
         maxHeight: S.maxHeight,
         audioOnly: S.audioOnly,
         container: { type: "string", enum: ["mp4", "mkv"], description: "기본 mp4" },
-        folder: { type: "string", description: "저장할 폴더 절대 경로. 빼면 다운로드 폴더 아래 subfolder" },
+        folder: { type: "string", description: "저장할 폴더 절대 경로 (사용자 폴더 아래나 C: 이외 드라이브만. 시스템·프로그램 폴더는 거부). 빼면 다운로드 폴더 아래 subfolder" },
         subfolder: { type: "string", description: "다운로드 폴더 아래 하위 폴더 (기본 VidKeep)" },
         filename: { type: "string", description: "확장자 없는 파일 이름. 빼면 영상 제목" },
         playlist: { type: "boolean", description: "재생목록 주소면 전체를 받는다 (기본 false: 영상 하나만)" },
