@@ -7,6 +7,7 @@
 //    files\firefox\     서명된 Firefox .xpi (release/에 있어야 함: npm run sign:personal)
 //
 // 먼저: npm run build:personal, npm run sign:personal
+// 서명이 아직 안 나왔으면 --no-firefox로 Firefox 파일 없이 만든다 (설치 프로그램은 Firefox 단계를 건너뜀)
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const chromeSrc = path.join(root, "dist-personal", "chrome");
 const xpi = path.join(root, "release", `vidkeep-${version}-personal-firefox-signed.xpi`);
+const noFirefox = process.argv.includes("--no-firefox");
 const fail = (m) => {
   console.error(m);
   process.exit(1);
@@ -24,7 +26,7 @@ const fail = (m) => {
 
 const built = JSON.parse(fs.readFileSync(path.join(chromeSrc, "manifest.json"), "utf8")).version;
 if (built !== version) fail(`dist-personal/chrome 버전(${built})이 package.json(${version})과 다릅니다. npm run build:personal을 먼저 실행하세요.`);
-if (!fs.existsSync(xpi)) fail(`서명된 Firefox 파일이 없습니다: ${xpi}\nnpm run sign:personal을 먼저 실행하세요.`);
+if (!noFirefox && !fs.existsSync(xpi)) fail(`서명된 Firefox 파일이 없습니다: ${xpi}\nnpm run sign:personal을 먼저 실행하거나, Firefox 없이 만들려면 --no-firefox를 붙이세요.`);
 
 const name = `VidKeep-${version}`;
 const stage = path.join(root, "release", name);
@@ -38,8 +40,10 @@ const comp = path.join(files, "companion");
 fs.mkdirSync(comp, { recursive: true });
 for (const f of COMPANION_FILES) fs.copyFileSync(path.join(root, "companion", f), path.join(comp, f));
 fs.cpSync(chromeSrc, path.join(files, "chrome"), { recursive: true });
-fs.mkdirSync(path.join(files, "firefox"));
-fs.copyFileSync(xpi, path.join(files, "firefox", path.basename(xpi)));
+if (!noFirefox) {
+  fs.mkdirSync(path.join(files, "firefox"));
+  fs.copyFileSync(xpi, path.join(files, "firefox", path.basename(xpi)));
+}
 fs.copyFileSync(path.join(root, "THIRD_PARTY_NOTICES.md"), path.join(files, "THIRD_PARTY_NOTICES.md"));
 
 // 설치 파일: cmd는 CRLF여야 goto/레이블이 안정적으로 동작한다
