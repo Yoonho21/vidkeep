@@ -28,6 +28,9 @@ export interface FetchCtx {
   onBytes: (n: number) => void;
   retries?: number;
   stallMs?: number;
+  /** 기본 "include". 시크릿 작업은 "omit": 확장은 일반 프로필로 요청하므로 일반 창의 쿠키가 붙거나 저장되지 않게 한다
+   *  (시크릿 탭에서 잡은 Cookie는 헤더 규칙(DNR/webRequest)이 따로 붙인다) */
+  credentials?: RequestCredentials;
 }
 
 export async function fetchBytes(url: string, ctx: FetchCtx, range?: ByteRange): Promise<Uint8Array> {
@@ -68,7 +71,7 @@ async function fetchOnce(url: string, ctx: FetchCtx, range?: ByteRange): Promise
     timer = setTimeout(() => ac.abort(), stallMs);
   };
   try {
-    const res = await fetch(url, { headers: h, signal: ac.signal, credentials: "include", cache: "no-store" });
+    const res = await fetch(url, { headers: h, signal: ac.signal, credentials: ctx.credentials ?? "include", cache: "no-store" });
     if (!res.ok) throw new HttpError(res.status, url);
     if (!res.body) return new Uint8Array(await res.arrayBuffer());
     const len = Number(res.headers.get("content-length") || 0);

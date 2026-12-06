@@ -1,0 +1,84 @@
+# VidKeep 아키텍처
+
+> 최초 작성: 2026-12-06 / 최종 갱신: 2026-12-06
+
+## 1. 프로젝트 개요
+
+VidKeep은 웹 페이지에서 재생되는 영상(HLS, DASH, 단일 MP4)을 찾아 저장하는 브라우저 확장(Manifest V3)이다. Chrome 계열(Chrome, Brave)과 Firefox를 지원한다.
+
+빌드는 두 종류다.
+
+| 빌드 | 출력 폴더 | 특징 |
+|------|-----------|------|
+| 공개용 | `dist/` | 확장 단독. 브라우저 다운로드로 저장 |
+| 개인용 (`__PERSONAL__`) | `dist-personal/` | 컴패니언(네이티브 메시징 호스트)과 연동. 저장 위치 먼저 고르기, yt-dlp 다운로드·녹화, AI(MCP) 연결 |
+
+현재 버전: 확장 0.3.8, 컴패니언 1.7.0. 사용자 설치본은 `%LOCALAPPDATA%\VidKeep\app`에 있다.
+
+## 2. 구조
+
+```
+vidkeep/
+  src/background/   서비스 워커(Firefox는 백그라운드 페이지): 감지, 작업 관리, 컴패니언·엔진 중계
+  src/engine/       다운로드 엔진: 워커에서 조각을 받아 OPFS에 쓰고 libav로 합침
+  src/offscreen/    Chrome용 엔진 호스트 문서 (Firefox는 백그라운드 페이지가 호스트)
+  src/content/      페이지 스크립트: 영상 요청 감지, 제목·썸네일, 닫기 확인창
+  src/ui/           팝업(찾은 영상, 다운로드, 대기열, 설정)
+  src/shared/       공용 타입, 매니페스트 파서, 메시지 형식
+  companion/        Node.js 컴패니언: yt-dlp 실행, 저장 창, 파일 쓰기, 녹화기, MCP 서버
+  test/             e2e(Playwright), 단위 시험, 시험 서버
+  scripts/          서명(AMO), 배포 묶음, 아이콘
+  installer/        배포용 사용법 문서
+```
+
+### 2.1 파일별 역할 요약
+
+| 파일 | 역할 |
+|------|------|
+| `src/background/jobs.ts` | 작업 큐(pump), 엔진·컴패니언 작업 시작, 완료·실패 처리, 녹화 복구 요청, yt-dlp 녹화 실패 시 브라우저 녹화 전환 |
+| `src/background/store.ts` | 상태 보관, 디스크 저장·복원(끝나지 않은 작업 포함) |
+| `src/background/detector.ts` | 네트워크·페이지 메시지로 영상 감지, 페이지 메타(제목·썸네일) |
+| `src/background/youtube.ts` | yt-dlp 대상 사이트 항목, 목록 밖 사이트 자동 확인(autoProbe) |
+| `src/background/close-guard.ts` | 브라우저 녹화 중인 탭에 닫기 확인창 켜기 |
+| `src/background/save-target.ts` | 엔진 결과를 컴패니언으로 고른 위치에 쓰기 |
+| `src/engine/worker.ts` | 조각 받기, 트랙 파일 기록, 합치기(mergeSinks), 녹화 복구(recoverJob) |
+| `src/engine/opfs.ts` | OPFS 파일 쓰기·읽기(없으면 메모리) |
+| `src/engine/track-sink.ts` | 컨테이너 판별, TS→fMP4 변환(mux.js), 타임라인 보정 |
+| `src/engine/host.ts` | 워커 띄우기, 결과 blob URL, 임시 파일 정리 |
+| `companion/host.mjs` | 네이티브 메시징 명령 처리(probe, download, recStart 등) |
+| `companion/recorder.mjs` | 브라우저와 따로 도는 yt-dlp 생방송 녹화기 |
+| `companion/targets.mjs` | 저장 창에서 고른 경로 기록 |
+| `companion/mcp.mjs` | AI 에이전트용 MCP 서버 |
+
+### 2.2 생방송 녹화
+
+녹화 경로는 두 가지다.
+
+| 경로 | 동작 | 브라우저를 닫으면 |
+|------|------|-------------------|
+| 브라우저 녹화 (HLS/DASH 항목) | 엔진이 재생 목록을 다시 읽으며 조각을 `vkl-<작업>-t<n>` OPFS 파일에 기록 | 녹화가 멈춘다. 다시 켜면 남은 파일로 복구해 저장 |
+| yt-dlp 녹화 (추천 항목, 개인용) | 컴패니언이 WMI로 `recorder.mjs`를 브라우저 밖에서 띄움. `.ts`로 직접 기록 | 녹화가 계속된다. 다시 켜면 `recAttach`로 이어 본다 |
+
+- 녹화 작업은 동시 다운로드 수에 세지 않는다.
+- 같은 탭·같은 페이지의 방송은 한 번만 녹화한다(`recordingOf`). 같은 저장 위치를 쓰는 작업이 겹치면 모두 번호 붙이기로 바꾼다.
+- 녹화기 상태 파일: `%LOCALAPPDATA%\VidKeep\rec\<id>.job.json / .status.json / .stop / .cancel`.
+- 녹화기는 yt-dlp가 도중에 끝나면 방송이 끝났다는 문구가 나오거나 3분 동안 받지 못할 때까지 다시 접속하고, 파일들을 ffmpeg concat으로 이어 MP4로 만든다.
+
+### 2.3 저장
+
+- 개인용 빌드에서 "저장 위치 먼저 고르기"가 켜져 있으면, 다운로드를 누를 때 컴패니언이 Windows 저장 창을 띄운다. 컴패니언은 고른 경로에만 쓴다.
+- 고른 경로는 `%LOCALAPPDATA%\VidKeep\companion.json`에 기록한다. 아직 파일이 없는 경로도 3일간 기억해, 브라우저를 다시 켠 뒤 복구·이어받기 결과를 그 위치에 쓸 수 있다.
+
+## 3. 현재 상태
+
+| 항목 | 상태 | 비고 |
+|------|------|------|
+| 브라우저 녹화 복구 | 구현 완료 | e2e-recover 통과. 실제 사이트 미검증 |
+| yt-dlp 녹화 재접속·멈춤 감지 | 구현 완료 | test-rec 통과(yt-dlp 강제 종료로 재현). 실제 망 끊김 미검증 |
+| yt-dlp 실패 시 브라우저 녹화 전환 | 구현 완료 | 시험 서버의 쿠키 필요 방송으로 검증 |
+| 녹화 시간 표시 | 구현 완료 | |
+| 같은 방송 중복 녹화 방지 | 구현 완료 | |
+| yt-dlp 자동 확인(목록 밖 사이트) | 완료 | 치지직 라이브, TED 실사이트 확인 |
+| 치지직 yt-dlp 녹화 | 완료 | 480p 실녹화 확인 |
+| 라이브 30분 나눠 저장 | 보류 | 사용자 요청으로 제거. 브라우저가 꺼질 때의 손실은 녹화 복구로 대신함 |
+| Firefox 서명 | 구현 중 | 0.3.7까지 AMO 검토 대기, 0.3.8 미제출 |

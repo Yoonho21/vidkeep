@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMPANION_FILES } from "../companion/files.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -35,7 +36,7 @@ const files = path.join(stage, "files");
 // 컴패니언 (등록 시 만들어지는 vidkeep-host.cmd, manifests, 시험 파일은 넣지 않는다)
 const comp = path.join(files, "companion");
 fs.mkdirSync(comp, { recursive: true });
-for (const f of ["host.mjs", "lib.mjs", "mcp.mjs", "install.mjs", "setup.mjs", "chrome-key.mjs", "chrome-key.pub.b64"]) fs.copyFileSync(path.join(root, "companion", f), path.join(comp, f));
+for (const f of COMPANION_FILES) fs.copyFileSync(path.join(root, "companion", f), path.join(comp, f));
 fs.cpSync(chromeSrc, path.join(files, "chrome"), { recursive: true });
 fs.mkdirSync(path.join(files, "firefox"));
 fs.copyFileSync(xpi, path.join(files, "firefox", path.basename(xpi)));

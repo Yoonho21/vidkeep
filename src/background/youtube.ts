@@ -1,23 +1,29 @@
-// 유튜브 감지 (개인용 빌드). 페이지 주소에서 영상 ID를 찾고, 화질 목록은 컴패니언(yt-dlp)에 묻는다.
+// yt-dlp로 받는 영상 감지 (개인용 빌드). 페이지 주소가 지원 사이트(companion/sites.mjs)의 영상 페이지면
+// 목록에 올리고, 화질 목록은 컴패니언(yt-dlp)에 묻는다.
+//  - 유튜브: yt-dlp로만 받는다
+//  - 그 밖의 사이트: 브라우저가 찾은 영상과 함께 "yt-dlp로 받기" 항목을 하나 더 보여 준다.
+//    로그인 없이 받히는 사이트는 추천(맨 위)으로 두고, 정보를 못 가져오면 추천을 풀어 브라우저 방식을 쓰게 한다
+//  - 목록에 없는 사이트: 브라우저가 영상을 찾은 페이지면 컴패니언에 "yt-dlp가 받을 수 있는지" 물어보고(probe),
+//    그 사이트 전용 처리기가 있으면 추천 항목으로 올린다 (autoProbe). 못 받으면 아무것도 보이지 않는다
+//  - 생방송: yt-dlp가 브라우저와 따로 녹화한다 (브라우저를 닫아도 계속 녹화, companion/recorder.mjs)
 import type { DetectedMedia, Variant } from "../shared/types";
-import { companionCall } from "./companion";
-import { changed, state, tabMedia } from "./store";
+// @ts-ignore 컴패니언과 같은 목록을 쓴다 (JS 모듈)
+import { ytdlpPage } from "../../companion/sites.mjs";
+import { COMPANION_MISSING, companionCall } from "./companion";
+import { changed, isPrivateTab, state, tabMedia } from "./store";
+import { hashString } from "../shared/util";
 
+interface Page {
+  site: { key: string; name: string; prefer: boolean };
+  id: string;
+  url: string;
+}
+const pageOf = (raw?: string): Page | undefined => (raw ? ytdlpPage(raw) : undefined);
+
+/** 유튜브 영상 ID (다른 곳에서 쓰는 용도) */
 export function ytVideoId(raw?: string): string | undefined {
-  if (!raw) return;
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return;
-  }
-  const host = u.hostname.toLowerCase();
-  const ok = (id?: string | null) => (id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : undefined);
-  if (host === "youtu.be") return ok(u.pathname.slice(1, 12));
-  if (!/(^|\.)youtube\.com$/.test(host)) return;
-  if (u.pathname === "/watch") return ok(u.searchParams.get("v"));
-  const m = u.pathname.match(/^\/(shorts|live|embed)\/([A-Za-z0-9_-]{11})/);
-  return ok(m?.[2]);
+  const p = pageOf(raw);
+  return p?.site.key === "youtube" ? p.id.slice("youtube-".length) : undefined;
 }
 
 interface YtInfo {
@@ -32,60 +38,65 @@ interface YtInfo {
 }
 
 const inflight = new Map<string, Promise<void>>();
+const mediaId = (p: Page) => (p.site.key === "youtube" ? `yt-${p.id.slice("youtube-".length)}` : `ytd-${p.id}`);
+/** 영상이 없는 글(사진만 있는 게시물 등): 항목을 조용히 지운다 */
+const NO_VIDEO = /no video|unsupported url|no media|there'?s no video|not a video|does not contain|no formats/i;
 
-/** 탭 주소가 유튜브 영상이면 목록에 올린다 */
+/** 탭 주소가 yt-dlp 지원 사이트의 영상 페이지면 목록에 올린다 */
 export function detectYouTube(tabId: number, pageUrl?: string, tabTitle?: string) {
-  const vid = ytVideoId(pageUrl);
+  const page = pageOf(pageUrl);
   const map = tabMedia(tabId);
-  // 같은 탭에서 다른 영상으로 넘어가면(유튜브는 페이지를 새로 읽지 않음) 이전 항목을 지운다
-  for (const [id, m] of map) if (m.kind === "youtube" && id !== `yt-${vid}`) map.delete(id);
-  if (!vid) {
+  const id = page ? mediaId(page) : "";
+  // 같은 탭에서 다른 영상으로 넘어가면(유튜브·X 등은 페이지를 새로 읽지 않음) 이전 항목을 지운다
+  // (자동 확인한 항목은 그 페이지에 있는 동안 남긴다)
+  for (const [mid, m] of map) if (m.kind === "youtube" && mid !== id && !(m.ytdlpAuto && m.pageUrl === pageUrl)) map.delete(mid);
+  if (!page) {
     changed(tabId);
     return;
   }
-  const id = `yt-${vid}`;
+  const isYt = page.site.key === "youtube";
   const prev = map.get(id);
-  if (prev && (prev.variants.length || inflight.has(`${tabId}|${vid}`))) return;
-  const watchUrl = `https://www.youtube.com/watch?v=${vid}`;
+  const key = `${tabId}|${id}`;
+  if (prev && (prev.variants.length || inflight.has(key))) return;
+  const vid = isYt ? page.id.slice("youtube-".length) : "";
   const base: DetectedMedia = {
     id,
     tabId,
     kind: "youtube",
-    url: watchUrl,
+    url: page.url,
     pageUrl,
-    title: prev?.title ?? tabTitle?.replace(/\s*-\s*YouTube\s*$/i, ""),
-    thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+    title: prev?.title ?? (isYt ? tabTitle?.replace(/\s*-\s*YouTube\s*$/i, "") : tabTitle),
+    thumbnail: isYt ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : undefined,
     drm: false,
     variants: [],
     headers: [],
     detectedAt: Date.now(),
     source: "dom",
+    site: page.site.name,
+    preferred: !isYt && page.site.prefer,
     blockedReason: "화질 목록을 확인하는 중…",
   };
   map.set(id, base);
   changed(tabId);
 
-  const key = `${tabId}|${vid}`;
-  const p = companionCall<YtInfo>("info", { url: watchUrl }, 90_000)
+  const p = companionCall<YtInfo>("info", { url: page.url }, 90_000)
     .then((info) => {
       const cur = tabMedia(tabId).get(id);
       if (!cur) return;
-      const variants: Variant[] = info.heights.map((h) => ({ id: `h${h}`, label: `${h}p`, height: h, video: String(h) }));
-      variants.push({ id: "audio", label: info.audioKbps ? `음성만 · ${info.audioKbps} kbps` : "음성만", audio: "best", audioOnly: true });
-      cur.title = info.title || cur.title;
-      cur.duration = info.live ? -1 : info.duration;
-      cur.live = info.live;
-      if (info.thumbnail) cur.thumbnail = info.thumbnail;
-      cur.variants = variants;
-      cur.blockedReason = info.live ? "유튜브 생방송 녹화는 아직 지원하지 않습니다. 방송이 끝난 뒤 다시 시도하세요." : undefined;
-      if (info.drm) {
-        cur.drm = true;
-        cur.drmReason = "DRM으로 보호된 유튜브 영상(유료 영화 등)입니다.";
-      }
+      applyInfo(cur, info, page.site.name);
     })
     .catch((e) => {
       const cur = tabMedia(tabId).get(id);
-      if (cur) cur.blockedReason = String(e?.message ?? e);
+      if (!cur) return;
+      const msg = String(e?.message ?? e);
+      // 유튜브가 아닌 곳은 브라우저 방식이 있으니, 영상이 없는 글이면 지우고 그 밖의 실패는 추천을 푼다
+      // 컴패니언이 없거나 예전 버전(유튜브만 받음)이어도 지운다: 브라우저 방식만 보이면 된다
+      if (!isYt && (NO_VIDEO.test(msg) || msg === COMPANION_MISSING || /유튜브 주소가 아닙니다|영상 주소가 아닙니다/.test(msg))) {
+        tabMedia(tabId).delete(id);
+        return;
+      }
+      cur.preferred = false;
+      cur.blockedReason = isYt ? msg : `yt-dlp로 정보를 가져오지 못했습니다. 아래 브라우저가 찾은 영상으로 받으세요. (${msg.slice(0, 160)})`;
     })
     .finally(() => {
       inflight.delete(key);
@@ -94,10 +105,118 @@ export function detectYouTube(tabId: number, pageUrl?: string, tabTitle?: string
   inflight.set(key, p);
 }
 
-/** 이미 열려 있는 유튜브 탭 (확장 설치·재시작 직후) */
+/** yt-dlp 정보로 항목을 채운다 (화질 목록, 생방송, DRM) */
+function applyInfo(cur: DetectedMedia, info: YtInfo, siteName: string) {
+  const variants: Variant[] = info.heights.map((h) => ({ id: `h${h}`, label: `${h}p`, height: h, video: String(h) }));
+  // 화질 정보가 없는 사이트: 가장 좋은 것 하나
+  if (!variants.length) variants.push({ id: "best", label: "최고 화질", video: "best" });
+  variants.push({ id: "audio", label: info.audioKbps ? `음성만 · ${info.audioKbps} kbps` : "음성만", audio: "best", audioOnly: true });
+  cur.title = info.title || cur.title;
+  cur.duration = info.live ? -1 : info.duration;
+  // 생방송은 yt-dlp가 브라우저와 따로 녹화한다: 브라우저를 닫아도 녹화가 이어지므로 추천으로 둔다
+  cur.live = info.live;
+  if (info.thumbnail) cur.thumbnail = info.thumbnail;
+  cur.variants = variants;
+  cur.blockedReason = undefined;
+  if (info.drm) {
+    cur.drm = true;
+    cur.drmReason = `DRM으로 보호된 ${siteName} 영상입니다.`;
+    cur.preferred = false;
+  }
+}
+
+// ---------- 목록 밖 사이트 자동 확인 ----------
+interface Probe extends YtInfo {
+  supported: boolean;
+  extractor?: string;
+  error?: string;
+}
+/** 페이지 주소(# 앞) → 확인 결과. 같은 페이지는 다시 묻지 않는다 (브라우저를 켜 둔 동안) */
+const probes = new Map<string, Promise<Probe | undefined>>();
+/** 사이트별로 연달아 "받을 수 없음"이 나온 횟수. 3번이면 그 사이트는 이번 실행 동안 더 묻지 않는다 (페이지마다 yt-dlp를 띄우지 않게) */
+const siteMisses = new Map<string, number>();
+const SITE_MISS_LIMIT = 3;
+const siteOf = (u: string) => {
+  try {
+    return new URL(u).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+};
+const pageKey = (u: string) => u.split("#")[0];
+/** 사이트 이름: yt-dlp 처리기 이름 대신 주소의 사이트 이름 (예: chzzk.naver.com) */
+const hostLabel = (u: string) => {
+  try {
+    return new URL(u).hostname.replace(/^(www|m)\./, "");
+  } catch {
+    return "yt-dlp";
+  }
+};
+
+/**
+ * 브라우저가 영상을 찾은 페이지가 목록 밖 사이트면 yt-dlp로 받을 수 있는지 확인해 추천 항목을 올린다.
+ * 시크릿 창·DRM 영상만 있는 페이지·이미 yt-dlp 항목이 있는 페이지는 묻지 않는다.
+ */
+export function autoProbe(tabId: number) {
+  if (!state.settings.autoYtdlp || isPrivateTab(tabId)) return;
+  const pageUrl = state.meta.get(tabId)?.pageUrl;
+  if (!pageUrl || !/^https?:/i.test(pageUrl) || pageOf(pageUrl)) return;
+  const map = tabMedia(tabId);
+  const items = [...map.values()];
+  if (!items.some((m) => m.kind !== "youtube" && !m.drm)) return;
+  const key = pageKey(pageUrl);
+  const id = `ytd-auto-${hashString(key)}`;
+  if (map.has(id)) return;
+  const site = siteOf(key);
+  let p = probes.get(key);
+  if (!p) {
+    if ((siteMisses.get(site) ?? 0) >= SITE_MISS_LIMIT) return;
+    p = companionCall<Probe>("probe", { url: key }, 60_000).then(
+      (r) => {
+        // 받을 수 있는 페이지가 하나라도 있으면 그 사이트는 계속 묻는다
+        if (r?.supported) siteMisses.delete(site);
+        else if (r && !r.error) siteMisses.set(site, (siteMisses.get(site) ?? 0) + 1);
+        return r;
+      },
+      () => undefined, // 컴패니언이 없거나 예전 버전
+    );
+    probes.set(key, p);
+    // 기억하는 페이지 수를 제한한다 (오래된 것부터 지움)
+    if (probes.size > 300) probes.delete(probes.keys().next().value!);
+  }
+  p.then((r) => {
+    if (!r?.supported || r.error) return; // 받을 수 없는 사이트, 로그인이 필요한 영상 등: 브라우저 방식만
+    const cur = tabMedia(tabId);
+    if (cur.has(id) || pageKey(state.meta.get(tabId)?.pageUrl ?? "") !== key) return;
+    const site = hostLabel(key);
+    const m: DetectedMedia = {
+      id,
+      tabId,
+      kind: "youtube",
+      url: key,
+      pageUrl,
+      title: state.meta.get(tabId)?.title,
+      thumbnail: state.meta.get(tabId)?.thumbnail,
+      drm: false,
+      variants: [],
+      headers: [],
+      detectedAt: Date.now(),
+      source: "dom",
+      site,
+      preferred: true,
+      ytdlpAuto: true,
+    };
+    applyInfo(m, r, site);
+    cur.set(id, m);
+    changed(tabId);
+  });
+}
+
+/** 이미 열려 있는 지원 사이트 탭 (확장 설치·재시작 직후) */
 export async function scanOpenYouTubeTabs(api: any) {
   try {
-    for (const t of await api.tabs.query({})) if (t.id != null && ytVideoId(t.url)) detectYouTube(t.id, t.url, t.title);
-  } catch {}
-  void state;
+    for (const t of await api.tabs.query({})) if (t.id != null && pageOf(t.url)) detectYouTube(t.id, t.url, t.title);
+  } catch {
+    /* 탭 목록을 못 읽으면 다음 탭 이동 때 감지된다 */
+  }
 }

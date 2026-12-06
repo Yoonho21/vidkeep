@@ -102,6 +102,43 @@ export function isDashHint(url: string, mime?: string): boolean {
   return /dash\+xml/i.test(mime || "") || /\.mpd(\?|$)/i.test(url);
 }
 
+/**
+ * 저지연 HLS(LL-HLS) 플레이어가 목록 파일을 다시 받을 때 붙이는 갱신용 값(_HLS_msn, _HLS_part 등)을 뗀다.
+ * 같은 방송인데 몇 초마다 주소가 달라져 새 영상으로 잡히는 것을 막는다 (치지직 생방송 등).
+ */
+export function stripHlsDirectives(url: string): string {
+  if (!/[?&]_HLS_/i.test(url)) return url;
+  try {
+    const u = new URL(url);
+    for (const k of [...u.searchParams.keys()]) if (/^_HLS_/i.test(k)) u.searchParams.delete(k);
+    return u.href.replace(/\?$/, "");
+  } catch {
+    return url;
+  }
+}
+
+// 같은 영상인지 비교할 때 빼는 값: 생방송 갱신용 값과, 다시 받을 때마다 바뀌는 인증 토큰·만료 시각
+const VOLATILE_PARAM = /^(_hls_.+|hdnts|hdntl|token|tkn|auth|expires?|exp|st|sig|signature|hmac|policy|key-pair-id|x-amz-.+|acl|nonce)$/i;
+/**
+ * 목록 파일(m3u8/mpd)이 같은 영상인지 비교하는 열쇠. 주소에서 바뀌는 토큰(쿼리의 hdnts 등, 경로 안의 "hdntl=..." 조각)을 뺀다.
+ * 치지직 생방송처럼 같은 방송의 목록 파일 주소가 토큰만 바뀌어 여러 번 잡히는 것을 하나로 합친다.
+ */
+export function manifestKey(url: string): string {
+  try {
+    const u = new URL(stripHlsDirectives(url));
+    const path = u.pathname
+      .split("/")
+      .filter((seg) => !seg.includes("="))
+      .join("/")
+      // 네이버 생방송(치지직): 같은 방송을 저지연용(_playlist)과 일반용(_hls_playlist) 목록 파일로 함께 준다
+      .replace(/_hls_(playlist|chunklist)\.m3u8$/i, "_$1.m3u8");
+    const q = [...u.searchParams].filter(([k]) => !VOLATILE_PARAM.test(k)).sort(([a], [b]) => a.localeCompare(b));
+    return `${u.origin}${path}${q.length ? "?" + new URLSearchParams(q).toString() : ""}`;
+  } catch {
+    return url;
+  }
+}
+
 /** YouTube 등 약관상 지원하지 않는 호스트 */
 export function unsupportedHost(host: string): string | undefined {
   if (/(^|\.)(youtube\.com|youtu\.be|googlevideo\.com|youtube-nocookie\.com|ytimg\.com)$/i.test(host))

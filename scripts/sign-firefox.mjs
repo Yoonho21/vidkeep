@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMPANION_FILES } from "../companion/files.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const release = path.join(root, "release");
@@ -39,7 +40,7 @@ const { version } = JSON.parse(fs.readFileSync(path.join(distDir, "manifest.json
 fs.mkdirSync(release, { recursive: true });
 const srcZip = path.join(release, `vidkeep-source-${version}.zip`);
 fs.rmSync(srcZip, { force: true });
-const include = ["src", "public", "scripts", "companion/host.mjs", "companion/lib.mjs", "companion/mcp.mjs", "companion/setup.mjs", "companion/install.mjs", "installer", "companion/chrome-key.mjs", "companion/install.cmd", "test/make-media.mjs", "test/server.mjs", "build.mjs", "package.json", "package-lock.json", "tsconfig.json", "README.md", "THIRD_PARTY_NOTICES.md"].filter((p) =>
+const include = ["src", "public", "scripts", ...COMPANION_FILES.filter((n) => n.endsWith(".mjs")).map((n) => `companion/${n}`), "installer", "companion/install.cmd", "test/make-media.mjs", "test/server.mjs", "build.mjs", "package.json", "package-lock.json", "tsconfig.json", "README.md", "THIRD_PARTY_NOTICES.md"].filter((p) =>
   fs.existsSync(path.join(root, p)),
 );
 const tar = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:/Windows", "System32", "tar.exe") : "tar";
@@ -55,7 +56,7 @@ execFileSync(
     "--artifacts-dir", release,
     "--channel", "unlisted",
     "--upload-source-code", srcZip,
-    "--approval-timeout", "900000",
+    "--approval-timeout", "3600000",
   ],
   { stdio: "inherit", env: { ...process.env, WEB_EXT_API_KEY: key, WEB_EXT_API_SECRET: secret } },
 );

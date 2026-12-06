@@ -24,10 +24,25 @@ export class EngineHost {
     this.cleanup();
   }
 
+  /**
+   * 이전 실행에서 남은 임시 파일 정리.
+   * "vkr-"(이어받기용 단일 파일)는 브라우저를 다시 켠 뒤 이어받을 수 있게 남긴다. 백그라운드가 목록에서 지울 때 지우고,
+   * 기록을 잃어 남은 것은 14일이 지나면 지운다.
+   * "vkl-"(생방송 녹화의 트랙 파일)는 브라우저가 갑자기 꺼졌을 때 백그라운드가 복구(recover)하도록 남긴다. 3일이 지나면 지운다.
+   */
   private async cleanup() {
     try {
       const dir = await navigator.storage.getDirectory();
-      for await (const [name] of (dir as any).entries()) if (String(name).startsWith("vk-")) await dir.removeEntry(name).catch(() => {});
+      const old = Date.now() - 14 * 24 * 3600e3;
+      const oldLive = Date.now() - 3 * 24 * 3600e3;
+      for await (const [name, h] of (dir as any).entries()) {
+        const n = String(name);
+        if (n.startsWith("vk-")) await dir.removeEntry(n).catch(() => {});
+        else if (n.startsWith("vkr-") || n.startsWith("vkl-")) {
+          const f = await (h as FileSystemFileHandle).getFile().catch(() => undefined);
+          if (f && f.lastModified < (n.startsWith("vkl-") ? oldLive : old)) await dir.removeEntry(n).catch(() => {});
+        }
+      }
     } catch {
       /* OPFS 미지원 */
     }
@@ -69,6 +84,9 @@ export class EngineHost {
         return true;
       case "stopLive":
         this.worker.postMessage({ cmd: "stopLive", jobId: c.jobId });
+        return true;
+      case "recover":
+        this.worker.postMessage({ cmd: "recover", jobId: c.jobId, roles: c.roles, ext: c.ext, audioOnly: c.audioOnly });
         return true;
       case "release": {
         const url = c.blobUrl ?? this.blobUrls.get(c.jobId);

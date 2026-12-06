@@ -1,9 +1,11 @@
 // AI(MCP) 연결: 컴패니언이 로컬 통로로 받은 AI 요청({ev:"mcp"})을 처리하고 mcpReply로 답한다 (개인용 빌드).
-// 설정의 "AI 연결 허용"(aiControl)이 켜져 있을 때만 컴패니언이 통로를 연다.
+// 설정의 "AI 에이전트 연결 허용"(aiControl)이 켜져 있을 때만 컴패니언이 통로를 연다.
 // AI가 시작한 다운로드는 저장 창을 띄우지 않고 기본 폴더(다운로드 폴더 아래 하위 폴더)에 받는다.
+import { choicesOf, resolveChoice } from "../shared/choices";
 import type { AiStatus } from "../shared/messages";
 import type { DetectedMedia, JobInfo, Settings, Variant } from "../shared/types";
-import { api } from "../shared/util";
+import { ACTIVE_STATES } from "../shared/types";
+import { api, safeUrl } from "../shared/util";
 import { companionCall, onCompanionEvent } from "./companion";
 import { cancelJob, clearFinished, enqueue, removeJob, retryJob, stopLive } from "./jobs";
 import { findQueued, queueAdd, queueClear, queueMove, queueRemove, queueSetVariant, queueStart, queueView } from "./queue";
@@ -11,8 +13,8 @@ import { changed, clearTab, setSettings, state, tabMedia } from "./store";
 
 export const aiStatus: AiStatus = { on: false, listening: false };
 
-const ACTIVE = new Set(["queued", "preparing", "downloading", "muxing", "saving"]);
-/** AI가 바꿀 수 있는 설정 (저장 위치 묻기·AI 연결 자체는 사용자만 바꾼다) */
+const ACTIVE = ACTIVE_STATES;
+/** AI가 바꿀 수 있는 설정 (저장 위치 묻기·AI 에이전트 연결 자체는 사용자만 바꾼다) */
 const AI_SETTINGS: (keyof Settings)[] = ["subfolder", "container", "maxConcurrent", "segmentConcurrency", "preferredAudioLang", "minSizeKB", "notify"];
 
 let refreshTimer: any;
@@ -45,7 +47,7 @@ export async function syncAi() {
 export function installAiBridge(ready: Promise<unknown>) {
   if (!__PERSONAL__) return;
   onCompanionEvent((e) => {
-    if (e?.ev === "disconnected") {
+    if (e.ev === "disconnected") {
       // 컴패니언이 끝났다. 허용 상태면 다시 띄운다
       if (aiStatus.on || state.settings.aiControl) {
         aiStatus.listening = false;
@@ -56,10 +58,10 @@ export function installAiBridge(ready: Promise<unknown>) {
       }
       return;
     }
-    if (e?.ev !== "mcp") return;
+    if (e.ev !== "mcp") return;
     (async () => {
       await ready;
-      if (!state.settings.aiControl) throw new Error("VidKeep 설정에서 AI 연결이 꺼져 있습니다.");
+      if (!state.settings.aiControl) throw new Error("VidKeep 설정에서 AI 에이전트 연결이 꺼져 있습니다.");
       return runOp(String(e.op), e.args && typeof e.args === "object" ? e.args : {});
     })().then(
       (result) => companionCall("mcpReply", { rid: e.rid, ok: true, result: result ?? null }).catch(() => {}),
@@ -76,12 +78,12 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       return {
         version: __VERSION__,
         browser: __BROWSER__,
-        activeJobs: [...state.jobs.values()].filter((j) => ACTIVE.has(j.state)).length,
-        queue: state.queue.length,
+        activeJobs: [...state.jobs.values()].filter((j) => !j.incognito && ACTIVE.has(j.state)).length,
+        queue: queueView().length,
         saveFolder: `다운로드 폴더\\${state.settings.subfolder || ""}`,
       };
     case "list_tabs":
-      return listTabs();
+      return listTabs(!!a.all);
     case "list_media": {
       const tabId = await resolveTab(a.tabId);
       return { tabId, media: [...tabMedia(tabId).values()].map((m) => mediaView(tabId, m)) };
@@ -94,7 +96,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       return { jobId: j.jobId, filename: j.filename, variant: v.label, audioOnly, live: !!m.live };
     }
     case "stop_recording":
-      await stopLive(str(a.jobId, "jobId"));
+      await stopLive(publicJobId(a.jobId));
       return true;
     case "queue_list":
       return queueView().map((q, i) => ({ position: i + 1, qid: q.qid, title: q.title, tabId: q.tabId, mediaId: q.mediaId, variant: q.variantLabel, variantId: q.variantId, audioOnly: q.audioOnly, variants: q.variants, restored: !!q.restored }));
@@ -102,19 +104,19 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       const tabId = await resolveTab(a.tabId);
       const m = findMedia(tabId, a.mediaId);
       const ex = findQueued(tabId, m.id);
-      if (ex) return { added: false, alreadyQueued: true, position: state.queue.indexOf(ex) + 1, qid: ex.qid };
+      if (ex) return { added: false, alreadyQueued: true, position: queueView().findIndex((q) => q.qid === ex.qid) + 1, qid: ex.qid };
       const { v, audioOnly } = chooseVariant(m, a);
       const r = queueAdd(tabId, m.id, v.id, audioOnly);
-      return { ...r, qid: state.queue[state.queue.length - 1]?.qid, variant: v.label };
+      return { ...r, qid: findQueued(tabId, m.id)?.qid, variant: v.label };
     }
     case "queue_remove":
-      queueRemove(str(a.qid, "qid"));
+      queueRemove(publicQid(a.qid));
       return true;
     case "queue_move":
-      queueMove(str(a.qid, "qid"), Math.trunc(Number(a.delta)) || 0);
+      queueMove(publicQid(a.qid), Math.trunc(Number(a.delta)) || 0);
       return true;
     case "queue_set_variant":
-      queueSetVariant(str(a.qid, "qid"), str(a.variantId, "variantId"));
+      queueSetVariant(publicQid(a.qid), str(a.variantId, "variantId"));
       return true;
     case "queue_clear":
       queueClear();
@@ -125,23 +127,22 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       const f = String(a.state || "all");
       const limit = Math.min(200, Math.max(1, Number(a.limit) || 20));
       const list = [...state.jobs.values()]
+        .filter((j) => !j.incognito)
         .filter((j) => (f === "active" ? ACTIVE.has(j.state) : f === "done" ? j.state === "done" : f === "failed" ? j.state === "error" || j.state === "canceled" : true))
         .sort((x, y) => y.createdAt - x.createdAt)
         .slice(0, limit);
       return Promise.all(list.map(jobView));
     }
     case "get_job": {
-      const j = state.jobs.get(str(a.jobId, "jobId"));
-      if (!j) throw new Error("그 작업을 찾을 수 없습니다. list_jobs로 jobId를 확인하세요.");
-      return jobView(j);
+      return jobView(state.jobs.get(publicJobId(a.jobId))!);
     }
     case "cancel_job":
-      await cancelJob(str(a.jobId, "jobId"));
+      await cancelJob(publicJobId(a.jobId));
       return true;
     case "retry_job":
-      return { jobId: retryJob(str(a.jobId, "jobId")) };
+      return { jobId: retryJob(publicJobId(a.jobId)) };
     case "remove_job":
-      removeJob(str(a.jobId, "jobId"));
+      removeJob(publicJobId(a.jobId));
       return true;
     case "clear_finished":
       clearFinished();
@@ -157,16 +158,32 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
     case "set_settings": {
       const patch: Partial<Settings> = {};
       for (const [k, v] of Object.entries(a)) {
-        if (!AI_SETTINGS.includes(k as keyof Settings)) throw new Error(`AI가 바꿀 수 없는 설정입니다: ${k} (바꿀 수 있는 것: ${AI_SETTINGS.join(", ")})`);
+        if (!AI_SETTINGS.includes(k as keyof Settings)) throw new Error(`AI 에이전트가 바꿀 수 없는 설정입니다: ${k} (바꿀 수 있는 것: ${AI_SETTINGS.join(", ")})`);
         (patch as any)[k] = v;
       }
-      if (patch.container && patch.container !== "mp4" && patch.container !== "mkv") throw new Error("container는 mp4 또는 mkv여야 합니다.");
+      if ("container" in patch && patch.container !== "mp4" && patch.container !== "mkv") throw new Error("container는 mp4 또는 mkv여야 합니다.");
+      if ("subfolder" in patch && (typeof patch.subfolder !== "string" || patch.subfolder.length > 100)) throw new Error("subfolder는 100자 이하의 글자여야 합니다.");
+      if ("preferredAudioLang" in patch && (typeof patch.preferredAudioLang !== "string" || !/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(patch.preferredAudioLang))) throw new Error("preferredAudioLang은 ko, en, ja 같은 언어 코드여야 합니다.");
+      if ("notify" in patch && typeof patch.notify !== "boolean") throw new Error("notify는 true 또는 false여야 합니다.");
       await setSettings(patch);
       return settingsView();
     }
     default:
       throw new Error(`알 수 없는 도구: ${op}`);
   }
+}
+
+// ---------- 시크릿 창은 AI에게 보이지 않는다 ----------
+// (탭·작업·대기열 모두. AI 대화 내용은 외부 서버로 가므로 시크릿 창에서 본 것이 새지 않게)
+function publicJobId(v: unknown): string {
+  const j = state.jobs.get(str(v, "jobId"));
+  if (!j || j.incognito) throw new Error("그 작업을 찾을 수 없습니다. list_jobs로 jobId를 확인하세요.");
+  return j.jobId;
+}
+function publicQid(v: unknown): string {
+  const q = state.queue.find((x) => x.qid === str(v, "qid"));
+  if (!q || q.incognito) throw new Error("대기열 항목을 찾을 수 없습니다. queue_list로 qid를 확인하세요.");
+  return q.qid;
 }
 
 function str(v: unknown, name: string): string {
@@ -179,22 +196,35 @@ function settingsView() {
   return Object.fromEntries(AI_SETTINGS.map((k) => [k, s[k]]));
 }
 
-async function listTabs() {
+/**
+ * AI에게 보여 줄 탭 목록. AI 대화는 외부 서버로 가므로 필요한 것만 준다:
+ *  - 기본은 영상을 찾은 탭과 지금 보고 있는 탭만 (메일·은행 같은 다른 탭 제목은 빼기)
+ *  - 주소의 ? # 뒤(로그인 토큰·검색어 등)는 뺀다. 유튜브 영상 번호(v)만 남긴다
+ */
+async function listTabs(all: boolean) {
   const [focused] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   const tabs = await api.tabs.query({});
   return tabs
-    .filter((t) => t.id != null && t.id >= 0 && /^https?:/i.test(t.url || ""))
+    .filter((t) => t.id != null && t.id >= 0 && !t.incognito && /^https?:/i.test(t.url || ""))
     .map((t) => {
       const media = [...tabMedia(t.id!).values()];
       return {
         tabId: t.id,
         title: t.title,
-        url: t.url,
-        focused: t.id === focused?.id,
+        url: shortUrl(t.url!),
+        focused: t.id === focused?.id && !focused?.incognito,
         media: media.length,
         downloadable: media.filter((m) => !m.drm && !m.blockedReason).length,
       };
-    });
+    })
+    .filter((t) => all || t.focused || t.media > 0);
+}
+
+function shortUrl(raw: string): string {
+  const u = safeUrl(raw);
+  if (!u) return "";
+  const v = /(^|\.)youtube\.com$/i.test(u.hostname) && u.pathname === "/watch" ? u.searchParams.get("v") : null;
+  return `${u.origin}${u.pathname}${v ? `?v=${encodeURIComponent(v)}` : ""}`;
 }
 
 /** tabId가 없으면 지금 보고 있는 탭 */
@@ -202,10 +232,11 @@ async function resolveTab(tabId: unknown): Promise<number> {
   if (tabId != null && tabId !== "") {
     const id = Number(tabId);
     const t = await api.tabs.get(id).catch(() => undefined);
-    if (!t) throw new Error(`탭 ${tabId}을(를) 찾을 수 없습니다. list_tabs로 확인하세요.`);
+    if (!t || t.incognito) throw new Error(`탭 ${tabId}을(를) 찾을 수 없습니다. list_tabs로 확인하세요.`);
     return id;
   }
   const [t] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  if (t?.incognito) throw new Error("지금 보고 있는 창은 시크릿 창이라 AI 에이전트가 다룰 수 없습니다. 일반 창의 탭을 고르거나 tabId를 지정하세요.");
   if (t?.id == null) throw new Error("지금 보고 있는 탭을 알 수 없습니다. tabId를 지정하세요.");
   return t.id;
 }
@@ -224,12 +255,14 @@ function findMedia(tabId: number, mediaId: unknown): DetectedMedia {
 function chooseVariant(m: DetectedMedia, a: Record<string, any>): { v: Variant; audioOnly: boolean } {
   const audioOnly = !!a.audioOnly;
   if (a.variantId) {
-    const v = m.variants.find((x) => x.id === a.variantId);
+    const v = choicesOf(m).some((x) => x.id === a.variantId) ? resolveChoice(m, a.variantId) : undefined;
     if (!v) throw new Error("그 화질(variantId)이 없습니다. list_media로 확인하세요.");
     return { v, audioOnly: audioOnly || !!v.audioOnly };
   }
   if (audioOnly) {
-    const ao = m.variants.find((x) => x.audioOnly);
+    // 음성 형식 선택지(음성만 · M4A)가 있으면 그것, 없으면 음성 전용 화질
+    const choice = choicesOf(m).find((x) => x.id === "aud-m4a");
+    const ao = choice ? resolveChoice(m, choice.id) : m.variants.find((x) => x.audioOnly);
     return { v: ao ?? m.variants[0], audioOnly: true };
   }
   const video = m.variants.filter((x) => !x.audioOnly);
@@ -254,8 +287,8 @@ function mediaView(tabId: number, m: DetectedMedia) {
     live: !!m.live,
     downloadable: !m.drm && !m.blockedReason,
     reason: m.drm ? m.drmReason ?? "DRM" : m.blockedReason,
-    variants: m.variants.map((v) => ({ variantId: v.id, label: v.label, height: v.height, audioOnly: !!v.audioOnly })),
-    queuedPosition: q ? state.queue.indexOf(q) + 1 : undefined,
+    variants: choicesOf(m).map((v) => ({ variantId: v.id, label: v.label, height: v.height, audioOnly: !!v.audioOnly })),
+    queuedPosition: q ? queueView().findIndex((x) => x.qid === q.qid) + 1 : undefined,
   };
 }
 
@@ -284,6 +317,8 @@ async function jobView(j: JobInfo) {
     warnings: j.warnings,
     byAi: !!j.byAi,
     live: !!j.live,
+    // 브라우저를 다시 켜서 멈춘 작업: "resume"이면 retry_job이 받던 곳부터 이어받는다
+    interrupted: j.interrupted,
     createdAt: new Date(j.createdAt).toISOString(),
     finishedAt: j.finishedAt ? new Date(j.finishedAt).toISOString() : undefined,
   };

@@ -4,11 +4,19 @@ import { api } from "../shared/util";
 export const COMPANION_NAME = "com.vidkeep.ytdlp";
 export const COMPANION_MISSING = "컴패니언이 설치되어 있지 않습니다. VidKeep 압축 파일의 설치.cmd를 실행한 뒤 브라우저를 완전히 껐다 켜세요.";
 
+/** 컴패니언(host.mjs)이 먼저 보내는 이벤트. disconnected는 연결이 끊겼을 때 이 모듈이 만든다 */
+export type CompanionEvent =
+  | { ev: "disconnected"; error: string }
+  | { ev: "progress"; jobId: string; bytes?: number; total?: number; speed?: number; phase?: number }
+  | { ev: "done"; jobId: string; path: string; size?: number; warning?: string }
+  | { ev: "failed"; jobId: string; error: string }
+  | { ev: "mcp"; rid: number; op: string; args?: unknown };
+
 type Waiter = { resolve: (v: any) => void; reject: (e: Error) => void; timer: any };
 let port: any;
 let nid = 1;
 const waiters = new Map<number, Waiter>();
-const listeners = new Set<(e: any) => void>();
+const listeners = new Set<(e: CompanionEvent) => void>();
 
 function friendly(msg: string): string {
   if (/not found|not exist|no such native|specified native messaging host|forbidden/i.test(msg)) return COMPANION_MISSING;
@@ -69,6 +77,6 @@ export function companionCall<T = any>(cmd: string, extra: Record<string, unknow
   });
 }
 
-export function onCompanionEvent(fn: (e: any) => void) {
+export function onCompanionEvent(fn: (e: CompanionEvent) => void) {
   listeners.add(fn);
 }

@@ -8,7 +8,6 @@ import { readPublicKey } from "./companion/chrome-key.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const watch = process.argv.includes("--watch");
 // --personal: 유튜브(컴패니언 yt-dlp 연동)를 넣은 개인용 빌드 → dist-personal/
 const personal = process.argv.includes("--personal");
 const targets = process.argv.includes("--chrome") ? ["chrome"] : process.argv.includes("--firefox") ? ["firefox"] : ["chrome", "firefox"];
@@ -165,4 +164,3 @@ async function build(browser) {
 }
 
 for (const b of targets) await build(b);
-if (watch) console.log("watch 모드는 지원하지 않습니다. 수정 후 다시 빌드하세요.");

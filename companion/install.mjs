@@ -59,10 +59,11 @@ console.log(`\n완료. Chrome/Brave 확장 ID: ${chromeId}, Firefox: ${FIREFOX_I
 if (process.argv.includes("--from-setup")) process.exit(0);
 console.log(`이 폴더(${dir})를 옮기면 다시 실행하세요.`);
 
-// AI(MCP) 연결 안내: AI 도구에 VidKeep MCP 서버를 등록하는 방법
+// AI 에이전트(MCP) 연결 안내: 에이전트에 VidKeep MCP 서버를 등록하는 방법
 const mcpScript = path.join(dir, "mcp.mjs");
-console.log("\n[AI 연결 (선택)] AI 도구가 VidKeep을 쓰게 하려면:");
-console.log('  1) 브라우저의 VidKeep 설정(톱니바퀴) → "AI 연결" 켜기');
+console.log("\n[AI 에이전트 연결 (선택)] AI 에이전트가 VidKeep을 쓰게 하려면:");
+console.log('  1) 브라우저의 VidKeep 설정(톱니바퀴) → "AI 에이전트 연결" 켜기');
 console.log(`  2) Claude Code: claude mcp add --scope user vidkeep -- node "${mcpScript}"`);
-console.log("     Claude Desktop 등: 설정 파일의 mcpServers에 아래를 추가");
+console.log(`     Codex:       codex mcp add vidkeep -- node "${mcpScript}"`);
+console.log("     그 밖의 에이전트(Claude Desktop·Gemini CLI·Cursor·LM Studio 등): 설정 파일의 mcpServers에 아래를 추가");
 console.log(JSON.stringify({ vidkeep: { command: process.execPath, args: [mcpScript] } }, null, 2).replace(/^/gm, "     "));

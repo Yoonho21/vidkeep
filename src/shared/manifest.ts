@@ -291,6 +291,6 @@ export function parseDash(text: string, manifestUri: string, preferLang = "ko"):
 export function dashPlan(info: DashInfo, v: Variant, audioOnly: boolean): TrackPlan[] {
   const out: TrackPlan[] = [];
   if (v.video && !audioOnly) out.push({ role: v.audio ? "video" : "muxed", segments: info.tracks.get(v.video) ?? [] });
-  if (v.audio) out.push({ role: out.length || !audioOnly ? "audio" : "audio", segments: info.tracks.get(v.audio) ?? [] });
+  if (v.audio) out.push({ role: "audio", segments: info.tracks.get(v.audio) ?? [] });
   return out.filter((t) => t.segments.length);
 }

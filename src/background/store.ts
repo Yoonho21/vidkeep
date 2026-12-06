@@ -1,8 +1,9 @@
 // 백그라운드 상태: 탭별 감지 미디어, 작업 목록, 설정
 // Chrome 서비스 워커는 언제든 꺼질 수 있으므로 storage.session(메모리 전용)에 저장해 둔다.
 // 쿠키가 들어 있을 수 있는 헤더는 storage.local(디스크)에 절대 쓰지 않는다.
-import type { DetectedMedia, JobInfo, QueueItem, Settings } from "../shared/types";
-import { DEFAULT_SETTINGS } from "../shared/types";
+// 시크릿 창의 작업·대기열은 일반 창 목록과 나누고, 디스크에 쓰지 않으며, 시크릿 창을 모두 닫으면 지운다.
+import type { DetectedMedia, HttpCheckpoint, JobInfo, QueueItem, Settings } from "../shared/types";
+import { ACTIVE_STATES, DEFAULT_SETTINGS } from "../shared/types";
 import { api } from "../shared/util";
 
 export interface TabMeta {
@@ -28,6 +29,20 @@ export interface JobInternal extends JobInfo {
   moving?: boolean;
   /** 폴더만 고른 경우(대기열 모두 받기): 같은 이름이 있으면 번호를 붙인다 */
   uniqueTarget?: boolean;
+  // ---------- 브라우저를 다시 켠 뒤 이어받기 ----------
+  /** 단일 파일: 엔진이 받는 중인 파일 이름 ("vkr-", 엔진이 시작할 때 지우지 않음) */
+  resumeName?: string;
+  /** 단일 파일: 디스크에 써 둔 지점 */
+  checkpoint?: HttpCheckpoint;
+  /** 유튜브: 컴패니언이 정한 저장 이름 (같은 이름으로 다시 받으면 yt-dlp가 .part에 이어 붙인다) */
+  ytBase?: string;
+  /** 유튜브: 받기 시작할 때의 하위 폴더 (설정을 바꿔도 같은 곳에서 이어받게) */
+  ytSubfolder?: string;
+  /** 이번 시작이 이어받기인가 */
+  resuming?: boolean;
+  // ---------- 브라우저가 갑자기 꺼진 생방송 녹화 복구 ----------
+  /** 브라우저 녹화: 엔진이 남긴 트랙 파일("vkl-")을 다시 합칠 때 필요한 정보 */
+  recoverPlan?: { roles: ("muxed" | "video" | "audio")[]; ext: string; audioOnly: boolean };
 }
 
 export interface QueueInternal extends QueueItem {
@@ -37,8 +52,30 @@ export interface QueueInternal extends QueueItem {
 
 /** 디스크(storage.local)에 써도 되는 헤더만 남긴다. 쿠키·인증 토큰은 메모리 저장소에만 둔다 */
 const SAFE_HEADERS = new Set(["referer", "origin", "user-agent", "accept", "accept-language"]);
+const safeMedia = (m: DetectedMedia): DetectedMedia => ({ ...m, headers: m.headers.filter(([k]) => SAFE_HEADERS.has(k.toLowerCase())) });
 function diskSafe(q: QueueInternal): QueueInternal {
-  return { ...q, src: { ...q.src, headers: q.src.headers.filter(([k]) => SAFE_HEADERS.has(k.toLowerCase())) } };
+  return { ...q, src: safeMedia(q.src) };
+}
+
+/**
+ * 브라우저를 다시 켜도 남길 끝나지 않은 작업 (시크릿·생방송 녹화 제외).
+ * 쿠키 같은 헤더는 빼고 디스크에 쓴다. 다시 켜면 "멈춤"으로 보이고 이어받기(유튜브·단일 파일) 또는 다시 받기를 할 수 있다.
+ */
+function unfinishedToKeep(jobs: JobInternal[]) {
+  return jobs
+    // yt-dlp 녹화(kind youtube)는 브라우저와 따로 이어지므로 남겨 두었다가 다시 켜면 이어 본다
+    // 브라우저 녹화도 남겨 두었다가 다시 켜면 그때까지 녹화한 부분을 복구한다 (recoverPlan)
+    .filter((j) => !j.incognito && (!j.live || j.kind === "youtube" || !!j.recoverPlan) && j.src && (ACTIVE_STATES.has(j.state) || (j.state === "error" && j.interrupted)))
+    .map(({ blobUrl, opfsName, lastBytes, lastTick, moving, src, ...rest }) => ({ ...rest, src: safeMedia(src!) }));
+}
+
+/** 다시 켠 뒤 이 작업을 받던 곳부터 이어받을 수 있는가 */
+function canResume(j: JobInternal) {
+  if (j.interrupted) return j.interrupted === "resume";
+  if (__PERSONAL__ && j.kind === "youtube") return true;
+  if (j.resumeName && j.checkpoint) return true;
+  // 브라우저 다운로드로 받던 단일 파일은 브라우저의 이어받기를 쓴다
+  return j.kind === "http" && j.downloadId != null;
 }
 
 export const state = {
@@ -51,6 +88,23 @@ export const state = {
   queue: [] as QueueInternal[],
   settings: { ...DEFAULT_SETTINGS } as Settings,
 };
+
+// ---------- 시크릿 창 구분 ----------
+// 확장은 일반 창과 시크릿 창을 함께 맡으므로(spanning) 탭마다 시크릿인지 기억해 둔다
+const privateTabs = new Set<number>();
+export function notePrivateTab(tabId: number | undefined, incognito: boolean | undefined) {
+  if (tabId == null || tabId < 0) return;
+  if (incognito) privateTabs.add(tabId);
+  else privateTabs.delete(tabId);
+}
+export function forgetPrivateTab(tabId: number) {
+  privateTabs.delete(tabId);
+}
+export function isPrivateTab(tabId: number) {
+  return privateTabs.has(tabId);
+}
+/** 같은 쪽(일반/시크릿) 항목인가 */
+export const sameSpace = (x: { incognito?: boolean }, incognito: boolean) => !!x.incognito === incognito;
 
 type ChangeListener = (tabId?: number) => void;
 const listeners = new Set<ChangeListener>();
@@ -75,14 +129,14 @@ async function save() {
   const jobs = [...state.jobs.values()];
   try {
     await api.storage.session.set({ media, child, meta, jobs, queue: state.queue });
-    // 대기열은 브라우저를 다시 켜도 남도록 로컬에도 (안전한 헤더만)
-    await api.storage.local.set({ queue: state.queue.map(diskSafe) });
-    // 끝난 작업 기록은 다음 실행에도 보이도록 (헤더 없이) 로컬에 최대 50개
+    // 대기열은 브라우저를 다시 켜도 남도록 로컬에도 (안전한 헤더만, 시크릿 창 것은 빼고)
+    await api.storage.local.set({ queue: state.queue.filter((q) => !q.incognito).map(diskSafe) });
+    // 끝난 작업 기록은 다음 실행에도 보이도록 (헤더 없이) 로컬에 최대 50개 (시크릿 창 것은 빼고)
     const history = jobs
-      .filter((j) => j.state === "done")
+      .filter((j) => j.state === "done" && !j.incognito)
       .slice(-50)
       .map(({ blobUrl, opfsName, src, ...rest }) => rest);
-    await api.storage.local.set({ history });
+    await api.storage.local.set({ history, unfinished: unfinishedToKeep(jobs) });
   } catch (e) {
     console.warn("[VidKeep] 상태 저장 실패", e);
   }
@@ -122,8 +176,33 @@ export async function restore() {
     if (Array.isArray(queue)) state.queue = queue.map((q: QueueInternal) => ({ ...q, restored: true }));
   }
   if (!restoredJobs) {
-    const { history } = (await api.storage.local.get("history")) as any;
+    const { history, unfinished } = (await api.storage.local.get(["history", "unfinished"])) as any;
     for (const j of (history ?? []) as JobInternal[]) state.jobs.set(j.jobId, j);
+    // 브라우저가 꺼질 때 받던 작업: 멈춘 상태로 보여 주고 이어받기·다시 받기를 기다린다
+    for (const j of (unfinished ?? []) as JobInternal[]) {
+      if (__PERSONAL__ && j.kind === "youtube" && j.live && !j.interrupted) {
+        // 브라우저를 닫은 동안에도 녹화기가 계속 녹화했다: 녹화 중으로 두고 reattachRecordings가 이어 본다
+        state.jobs.set(j.jobId, { ...j, state: "downloading", speed: undefined });
+        continue;
+      }
+      if (j.live && j.recoverPlan && j.kind !== "youtube") {
+        // 브라우저 녹화가 갑자기 끊겼다: recoverRecordings가 엔진에 남은 녹화 파일을 합치게 한다
+        state.jobs.set(j.jobId, { ...j, state: "muxing", recovering: true, speed: undefined, tabId: -1 });
+        continue;
+      }
+      const resume = canResume(j);
+      state.jobs.set(j.jobId, {
+        ...j,
+        state: "error",
+        interrupted: resume ? "resume" : "restart",
+        error: resume
+          ? "브라우저를 다시 켜서 멈췄습니다. '이어받기'를 누르면 받던 곳부터 이어서 받습니다."
+          : "브라우저를 다시 켜서 멈췄습니다. 이 형식(HLS/DASH)은 이어받을 수 없어 '다시 시도'하면 처음부터 받습니다.",
+        speed: undefined,
+        resuming: undefined,
+        finishedAt: j.finishedAt ?? Date.now(),
+      });
+    }
   }
 }
 
@@ -133,6 +212,7 @@ export async function setSettings(patch: Partial<Settings>) {
   s.segmentConcurrency = clampInt(s.segmentConcurrency, 1, 12, 6);
   s.minSizeKB = clampInt(s.minSizeKB, 0, 100000, 300);
   s.aiControl = !!s.aiControl;
+  s.autoYtdlp = !!s.autoYtdlp;
   state.settings = s;
   await api.storage.local.set({ settings: s });
   changed();
@@ -162,6 +242,7 @@ export function clearTab(tabId: number) {
 }
 
 export function removeTab(tabId: number) {
+  forgetPrivateTab(tabId);
   state.media.delete(tabId);
   state.childUrls.delete(tabId);
   state.meta.delete(tabId);

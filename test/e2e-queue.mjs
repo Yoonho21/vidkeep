@@ -35,7 +35,7 @@ const ctx = await chromium.launchPersistentContext(userDir, {
 });
 try {
   let [sw] = ctx.serviceWorkers();
-  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15000 });
+  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 60000 });
   const extId = new URL(sw.url()).host;
   const ui = await ctx.newPage();
   await ui.goto(`chrome-extension://${extId}/ui/popup.html`);

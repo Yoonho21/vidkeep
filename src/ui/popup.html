@@ -44,18 +44,29 @@
         <h2>감지</h2>
         <label class="row"><span>선호 음성 언어</span><input type="text" data-key="preferredAudioLang" placeholder="ko" maxlength="10" /></label>
         <label class="row"><span>무시할 작은 파일 (KB 미만)</span><input type="number" min="0" data-key="minSizeKB" /></label>
+        <label class="check" id="auto-ytdlp-row" hidden><input type="checkbox" data-key="autoYtdlp" /> 영상을 찾은 사이트를 yt-dlp로 받을 수 있는지 자동으로 확인</label>
       </div>
       <div class="group">
         <h2>알림</h2>
         <label class="check"><input type="checkbox" data-key="notify" /> 완료·실패 알림 보내기</label>
       </div>
       <div class="group" id="ai-group" hidden>
-        <h2>AI 연결 (MCP)</h2>
-        <label class="check"><input type="checkbox" data-key="aiControl" /> AI 도구가 VidKeep을 쓰도록 허용</label>
+        <h2>AI 에이전트 연결 (MCP)</h2>
+        <label class="check"><input type="checkbox" data-key="aiControl" /> AI 에이전트가 VidKeep을 쓰도록 허용</label>
         <p class="ai-status" id="ai-status"></p>
-        <div class="ai-cmd" id="ai-cmd-box" hidden>
-          <code id="ai-cmd"></code>
-          <button class="btn" id="btn-ai-copy" title="등록 명령 복사">복사</button>
+        <div class="ai-box" id="ai-cmd-box" hidden>
+          <label class="row"><span>등록할 에이전트</span>
+            <select id="ai-agent">
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+              <option value="json">기타 에이전트</option>
+            </select>
+          </label>
+          <p class="ai-hint" id="ai-hint"></p>
+          <div class="ai-cmd">
+            <code id="ai-cmd"></code>
+            <button class="btn" id="btn-ai-copy" title="등록 방법 복사">복사</button>
+          </div>
         </div>
       </div>
       <p class="note">DRM(Widevine, PlayReady, FairPlay 등)으로 보호된 영상은 받을 수 없습니다. 저작권자가 허락했거나 내려받을 권리가 있는 영상만 저장하세요.</p>

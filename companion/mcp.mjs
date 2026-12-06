@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// VidKeep MCP 서버: AI 도구(Claude Code, Claude Desktop 등)가 VidKeep을 쓰게 한다. 설치할 패키지 없이 Node만 있으면 된다.
+// VidKeep MCP 서버: MCP를 지원하는 AI 에이전트(Claude, Codex, Gemini CLI, Cursor, LM Studio 등)가 VidKeep을 쓰게 한다. 설치할 패키지 없이 Node만 있으면 된다.
 //
 // 두 가지 길:
 //  1) 브라우저 연동 도구 (list_tabs, list_media, download_media, queue_*, list_jobs …)
 //     → 로컬 통로(named pipe)로 컴패니언(host.mjs)에 붙고, 컴패니언이 브라우저 확장에 넘긴다.
-//       브라우저에서 VidKeep 설정의 "AI 연결"을 켜야 한다. 로그인 쿠키·Referer가 그대로 쓰인다.
+//       브라우저에서 VidKeep 설정의 "AI 에이전트 연결"을 켜야 한다. 로그인 쿠키·Referer가 그대로 쓰인다.
 //  2) 브라우저 없이 받기 (url_info, url_download, url_jobs, url_cancel)
 //     → 이 프로세스가 yt-dlp를 직접 실행한다. 브라우저가 꺼져 있어도 된다.
 //       이 AI 세션이 끝나면 진행 중인 받기도 멈춘다(받던 .part 파일은 남아 다음에 이어받을 수 있다).
 //
 // 등록 예: claude mcp add vidkeep -- node "C:\...\vidkeep\companion\mcp.mjs"
+//          codex mcp add vidkeep -- node "C:\...\vidkeep\companion\mcp.mjs"
+//          그 밖의 에이전트: 설정 JSON의 mcpServers에 {"vidkeep": {"command": "node", "args": ["...\mcp.mjs"]}}
 // 프로토콜: MCP stdio (한 줄에 JSON-RPC 2.0 메시지 하나)
 import fs from "node:fs";
 import net from "node:net";
@@ -114,11 +116,11 @@ const INSTRUCTIONS = `VidKeep: 브라우저 확장 VidKeep과 yt-dlp로 영상�
 - 주소만 있는 영상(유튜브 등 yt-dlp 지원 사이트): url_info → url_download. 브라우저가 꺼져 있어도 된다.
 - 진행 상황: 브라우저 쪽은 list_jobs/get_job, 주소로 받은 것은 url_jobs.
 - DRM으로 보호된 영상은 받을 수 없다. 사용자가 받을 권리가 있는 영상만 받는다.
-- 브라우저 연동 도구가 연결 오류를 내면, 브라우저가 켜져 있는지와 VidKeep 설정(톱니바퀴)의 "AI 연결"이 켜져 있는지 사용자에게 확인을 부탁한다.`;
+- 브라우저 연동 도구가 연결 오류를 내면, 브라우저가 켜져 있는지와 VidKeep 설정(톱니바퀴)의 "AI 에이전트 연결"이 켜져 있는지 사용자에게 확인을 부탁한다.`;
 
 // ---------- 브라우저 연동: 컴패니언 통로 ----------
 const NOT_CONNECTED =
-  "브라우저의 VidKeep에 연결할 수 없습니다. 브라우저가 켜져 있는지, VidKeep 설정(톱니바퀴)의 'AI 연결'이 켜져 있는지 확인하세요. (url_info·url_download는 브라우저 없이 쓸 수 있습니다.)";
+  "브라우저의 VidKeep에 연결할 수 없습니다. 브라우저가 켜져 있는지, VidKeep 설정(톱니바퀴)의 'AI 에이전트 연결'이 켜져 있는지 확인하세요. (url_info·url_download는 브라우저 없이 쓸 수 있습니다.)";
 const bridge = { sock: undefined, ready: undefined, info: undefined, pending: new Map(), seq: 1 };
 
 function connectBridge() {
@@ -181,7 +183,7 @@ function connectBridge() {
     sock.on("close", () => drop());
   });
   bridge.ready = attempt;
-  // 실패한 시도는 기억하지 않는다 (다음 호출 때 다시 연결: 그사이 AI 연결이 켜졌을 수 있음)
+  // 실패한 시도는 기억하지 않는다 (다음 호출 때 다시 연결: 그사이 AI 에이전트 연결이 켜졌을 수 있음)
   attempt.catch(() => {
     if (bridge.ready === attempt) bridge.ready = undefined;
   });
@@ -231,7 +233,7 @@ async function urlInfo({ url, cookiesFromBrowser }) {
   const args = ["-J", "--no-warnings", "--flat-playlist", "--skip-download"];
   const cookies = checkCookies(cookiesFromBrowser);
   if (cookies) args.push("--cookies-from-browser", cookies);
-  const j = JSON.parse(await runYtdlp([...args, href]).done);
+  const j = JSON.parse(await runYtdlp([...args, "--", href]).done);
   if (j._type === "playlist") {
     const entries = j.entries || [];
     return {
@@ -269,7 +271,7 @@ function urlDownload({ url, maxHeight, audioOnly, container = "mp4", folder, sub
   const base = filename ? safeName(String(filename).replace(/\.(mp4|mkv|webm|m4a|mp3)$/i, "")) : undefined;
   const template = base ? undefined : playlist ? "%(playlist_index)03d - %(title)s" : "%(title)s";
   const args = downloadArgs({ outDir, base: base ?? "video", template, height: maxHeight, audioOnly: !!audioOnly, container, playlist: !!playlist, cookiesFromBrowser: checkCookies(cookiesFromBrowser) });
-  args.push("--print", "before_dl:VKTITLE %(title)s", href);
+  args.push("--print", "before_dl:VKTITLE %(title)s", "--", href);
 
   const id = `u${directSeq++}`;
   const job = { id, url: href, state: "downloading", outDir, title: undefined, files: [], bytes: 0, total: undefined, speed: undefined, startedAt: new Date().toISOString() };
@@ -363,7 +365,15 @@ const TOOLS = [
     },
   },
   // --- 브라우저 연동 ---
-  { name: "list_tabs", title: "열린 탭 목록", description: "브라우저에 열린 탭과 각 탭에서 VidKeep이 찾은 영상 수. focused=true가 지금 보고 있는 탭.", inputSchema: obj(), annotations: RO, run: () => ext("list_tabs") },
+  {
+    name: "list_tabs",
+    title: "열린 탭 목록",
+    description:
+      "VidKeep이 영상을 찾은 탭과 지금 보고 있는 탭(focused=true). 개인정보 보호를 위해 주소의 ? 뒤는 빼고 보여 준다. 영상이 없는 탭까지 모두 보려면 all=true (사용자가 원할 때만).",
+    inputSchema: obj({ all: { type: "boolean", description: "영상을 찾지 못한 탭도 모두 보기" } }),
+    annotations: RO,
+    run: (a) => ext("list_tabs", { all: !!a.all }),
+  },
   {
     name: "list_media",
     title: "찾은 영상 목록",
@@ -426,7 +436,7 @@ const TOOLS = [
   },
   { name: "get_job", title: "다운로드 상태", description: "작업 하나의 진행률, 속도, 남은 시간, 저장 경로, 오류.", inputSchema: obj({ jobId: S.jobId }, ["jobId"]), annotations: RO, run: (a) => ext("get_job", a) },
   { name: "cancel_job", title: "다운로드 취소", description: "진행 중인 다운로드를 취소한다.", inputSchema: obj({ jobId: S.jobId }, ["jobId"]), annotations: DEL, run: (a) => ext("cancel_job", a) },
-  { name: "retry_job", title: "다시 시도", description: "실패하거나 취소된 다운로드를 다시 시도한다. 새 jobId를 돌려준다.", inputSchema: obj({ jobId: S.jobId }, ["jobId"]), annotations: ACT, run: (a) => ext("retry_job", a) },
+  { name: "retry_job", title: "다시 시도", description: "실패하거나 취소된 다운로드를 다시 시도한다. 새 jobId를 돌려준다. 브라우저를 다시 켜서 멈춘 작업(interrupted: resume)은 받던 곳부터 이어받고 같은 jobId를 돌려준다.", inputSchema: obj({ jobId: S.jobId }, ["jobId"]), annotations: ACT, run: (a) => ext("retry_job", a) },
   { name: "remove_job", title: "기록 지우기", description: "끝난 다운로드를 목록에서 지운다 (파일은 지우지 않음).", inputSchema: obj({ jobId: S.jobId }, ["jobId"]), annotations: DEL, run: (a) => ext("remove_job", a) },
   { name: "clear_finished", title: "끝난 기록 모두 지우기", description: "끝난 다운로드 기록을 모두 지운다 (파일은 지우지 않음).", inputSchema: obj(), annotations: DEL, run: () => ext("clear_finished") },
   {
@@ -441,7 +451,7 @@ const TOOLS = [
   {
     name: "set_settings",
     title: "설정 바꾸기",
-    description: "VidKeep 설정을 바꾼다. 저장 위치 묻기와 AI 연결 자체는 사용자만 바꿀 수 있다.",
+    description: "VidKeep 설정을 바꾼다. 저장 위치 묻기와 AI 에이전트 연결 자체는 사용자만 바꿀 수 있다.",
     inputSchema: obj({
       subfolder: { type: "string", description: "다운로드 폴더 아래 저장할 하위 폴더" },
       container: { type: "string", enum: ["mp4", "mkv"] },

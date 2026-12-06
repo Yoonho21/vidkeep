@@ -1,8 +1,8 @@
 // AI(MCP) 연결 종단 간 시험 (개인용 빌드, Chromium 임시 프로필, 컴패니언 등록 필요)
 //   node test/e2e-mcp.mjs
 // 1) 브라우저 없이: mcp.mjs를 띄워 initialize, tools/list, url_info, url_download
-// 2) 브라우저 연동: 확장 설정에서 AI 연결을 켜고 list_tabs → list_media → download_media → get_job, 대기열, 설정
-// 3) AI 연결을 끄면 브라우저 도구가 거절되는지
+// 2) 브라우저 연동: 확장 설정에서 AI 에이전트 연결을 켜고 list_tabs → list_media → download_media → get_job, 대기열, 설정
+// 3) AI 에이전트 연결을 끄면 브라우저 도구가 거절되는지
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -10,8 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer } from "./server.mjs";
+import { checkRegisteredCompanion } from "./companion-check.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+checkRegisteredCompanion();
 const ext = path.join(root, "dist-personal", "chrome");
 const shots = path.join(root, "test", "screenshots");
 const server = await startServer(0);
@@ -70,6 +72,12 @@ function startMcp() {
 
 const mcp = startMcp();
 let ctx;
+/** 시험 브라우저가 아닌 다른 브라우저(사용자 것)가 AI 통로를 잡고 있으면 아무 것도 하지 않고 멈춘다 */
+function abortForeignBrowser(why = "") {
+  throw new Error(
+    `중단: 다른 브라우저의 VidKeep이 AI 에이전트 연결을 쓰고 있습니다${why ? ` (${why})` : ""}. 사용자 브라우저를 건드리지 않도록 시험을 멈춥니다. 쓰고 있는 브라우저의 VidKeep 설정에서 "AI 에이전트 연결 (MCP)"을 끄고 다시 돌리세요.`,
+  );
+}
 try {
   // ---------- 1) 프로토콜과 브라우저 없이 받기 ----------
   const init = await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } });
@@ -108,7 +116,7 @@ try {
     viewport: { width: 1000, height: 800 },
   });
   let [sw] = ctx.serviceWorkers();
-  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 30000 });
+  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 60000 });
   const extId = new URL(sw.url()).host;
   const ui = await ctx.newPage();
   await ui.goto(`chrome-extension://${extId}/ui/popup.html`);
@@ -122,7 +130,10 @@ try {
   // 꺼진 상태에서는 브라우저 도구가 연결 오류
   await send({ type: "ui.setSettings", patch: { saveAs: false } });
   const off = await mcp.tool("list_tabs");
-  check(!off.ok && /AI 연결/.test(off.text), "AI 연결이 꺼져 있으면 브라우저 도구 거절", off.text.slice(0, 120));
+  check(!off.ok && /AI 에이전트 연결/.test(off.text), "AI 에이전트 연결이 꺼져 있으면 브라우저 도구 거절", off.text.slice(0, 120));
+  // 안전장치: 시험 브라우저가 꺼져 있는데 도구가 응답했다면, 사용자가 쓰는 다른 브라우저가 통로를 잡고 있는 것이다.
+  // 그대로 진행하면 사용자 브라우저에서 영상을 받거나 설정을 바꾸게 되므로 여기서 멈춘다.
+  if (off.ok) abortForeignBrowser();
 
   await send({ type: "ui.setSettings", patch: { aiControl: true } });
   let ai;
@@ -131,8 +142,12 @@ try {
     if (ai?.listening) break;
     await sleep(250);
   }
-  check(ai?.listening === true, "AI 연결 켜기 → 컴패니언이 통로를 엶", JSON.stringify(ai));
+  check(ai?.listening === true, "AI 에이전트 연결 켜기 → 컴패니언이 통로를 엶", JSON.stringify(ai));
+  if (ai?.listening !== true) abortForeignBrowser(ai?.error);
 
+  // 영상이 없는 다른 탭(주소에 비밀 값): 기본 목록에는 나오지 않고, all=true여도 ? 뒤는 빠져야 한다
+  const other = await ctx.newPage();
+  await other.goto(`${base}/no-such-page?token=SECRET_TAB_TOKEN`).catch(() => {});
   const page = await ctx.newPage();
   await page.goto(`${base}/page/hls-ts`);
   await page.evaluate(() => document.querySelector("video")?.play().catch(() => {}));
@@ -140,6 +155,12 @@ try {
   const tabs = await mcp.tool("list_tabs");
   const tab = tabs.data?.find?.((t) => t.url === `${base}/page/hls-ts`);
   check(tabs.ok && tab, "list_tabs", tabs.ok ? `${tabs.data.length}개, 대상 탭 ${tab?.tabId}` : tabs.text);
+  // 대상 탭을 못 찾았으면 tabId 없이 부르지 않는다 (없으면 "지금 보고 있는 탭"이 되어 엉뚱한 탭을 받게 됨)
+  if (!tab) abortForeignBrowser("시험 탭을 찾지 못함");
+  check(tabs.ok && !tabs.text.includes("no-such-page"), "list_tabs: 영상 없는 다른 탭은 기본 목록에서 뺌");
+  const allTabs = await mcp.tool("list_tabs", { all: true });
+  check(allTabs.ok && allTabs.text.includes("no-such-page") && !allTabs.text.includes("SECRET_TAB_TOKEN"), "list_tabs(all): 모든 탭을 보이되 주소의 ? 뒤는 뺌");
+  await other.close();
   let media;
   for (let i = 0; i < 30; i++) {
     media = await mcp.tool("list_media", { tabId: tab?.tabId });
@@ -183,11 +204,11 @@ try {
   const s2 = await mcp.tool("set_settings", { saveAs: true });
   check(!s2.ok && /바꿀 수 없는/.test(s2.text), "set_settings: 저장 위치 묻기는 AI가 못 바꿈", s2.text.slice(0, 100));
   const s3 = await mcp.tool("set_settings", { aiControl: false });
-  check(!s3.ok, "set_settings: AI 연결 자체는 AI가 못 끔");
+  check(!s3.ok, "set_settings: AI 에이전트 연결 자체는 AI가 못 끔");
   const st1 = await mcp.tool("vidkeep_status");
   check(st1.data?.browser?.connected === true && st1.data.browser.browser === "chrome", "vidkeep_status: 브라우저 연결됨", JSON.stringify(st1.data?.browser));
 
-  // 설정 화면 캡처 (AI 연결 켜짐)
+  // 설정 화면 캡처 (AI 에이전트 연결 켜짐)
   const pop = await ctx.newPage();
   await pop.setViewportSize({ width: 420, height: 900 });
   await pop.goto(`chrome-extension://${extId}/ui/popup.html?view=jobs`);
@@ -196,12 +217,33 @@ try {
   await sleep(300);
   fs.mkdirSync(shots, { recursive: true });
   await pop.screenshot({ path: path.join(shots, "ai-settings.png"), fullPage: true });
+  // 에이전트별 등록 방법 (Claude Code / Codex / 그 밖의 에이전트 설정 JSON)
+  const cmdOf = async (v) => {
+    await pop.selectOption("#ai-agent", v);
+    await sleep(150);
+    return pop.textContent("#ai-cmd");
+  };
+  const cClaude = await cmdOf("claude");
+  const cCodex = await cmdOf("codex");
+  await pop.screenshot({ path: path.join(shots, "ai-settings-codex.png"), fullPage: true });
+  const cJson = await cmdOf("json");
+  await pop.screenshot({ path: path.join(shots, "ai-settings-json.png"), fullPage: true });
+  let jsonOk = false;
+  try {
+    jsonOk = /mcp\.mjs$/i.test(JSON.parse(cJson).mcpServers.vidkeep.args[0]);
+  } catch {}
+  check(
+    /^claude mcp add .*vidkeep -- node ".*mcp\.mjs"$/.test(cClaude) && /^codex mcp add vidkeep -- node ".*mcp\.mjs"$/.test(cCodex) && jsonOk,
+    "설정 화면: 에이전트별 등록 방법 (Claude Code·Codex 명령, 그 밖의 에이전트 JSON)",
+    `${cCodex}`,
+  );
+  await pop.selectOption("#ai-agent", "claude");
 
   // ---------- 3) 끄기 ----------
   await send({ type: "ui.setSettings", patch: { aiControl: false } });
   await sleep(500);
   const off2 = await mcp.tool("list_tabs");
-  check(!off2.ok, "AI 연결을 끄면 연결이 끊기고 거절됨", off2.text.slice(0, 120));
+  check(!off2.ok, "AI 에이전트 연결을 끄면 연결이 끊기고 거절됨", off2.text.slice(0, 120));
 } catch (e) {
   fails++;
   console.log("FAIL  예외:", e?.stack || e);

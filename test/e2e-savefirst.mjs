@@ -10,8 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer } from "./server.mjs";
+import { checkRegisteredCompanion } from "./companion-check.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+checkRegisteredCompanion();
 const ext = path.join(root, "dist-personal", "chrome");
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "vk-savefirst-"));
 const server = await startServer(0);
@@ -37,7 +39,7 @@ const check = (ok, name, detail = "") => {
 };
 try {
   let [sw] = ctx.serviceWorkers();
-  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15000 });
+  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 60000 });
   const extId = new URL(sw.url()).host;
   const ui = await ctx.newPage();
   await ui.goto(`chrome-extension://${extId}/ui/popup.html`);

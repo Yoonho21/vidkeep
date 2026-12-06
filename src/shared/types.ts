@@ -23,6 +23,8 @@ export interface Variant {
   audio?: string;
   audioLang?: string;
   audioOnly?: boolean;
+  /** 음성만 받을 때 저장 형식 (shared/choices.ts의 음성 선택지) */
+  audioFormat?: "m4a" | "mp3";
 }
 
 export interface DetectedMedia {
@@ -47,6 +49,14 @@ export interface DetectedMedia {
   live?: boolean;
   /** 감지했지만 받을 수 없는 이유 (예: 지원하지 않는 사이트) */
   blockedReason?: string;
+  /** kind가 youtube(yt-dlp로 받음)일 때 사이트 이름 (YouTube, Vimeo 등) */
+  site?: string;
+  /** yt-dlp 쪽을 추천: 목록 맨 위에 두고 "추천" 표시 */
+  preferred?: boolean;
+  /** 사이트 목록(sites.mjs)에 없지만 yt-dlp가 받을 수 있다고 자동 확인한 페이지 */
+  ytdlpAuto?: boolean;
+  /** 팝업에 보낼 때만: 이 방송을 지금 녹화하고 있다 (같은 방송을 두 번 녹화하지 않게) */
+  recording?: boolean;
 }
 
 export interface ByteRange {
@@ -88,9 +98,30 @@ export interface JobPlan {
   segmentConcurrency: number;
   duration?: number;
   live: boolean;
+  /** 시크릿 창의 작업: 일반 프로필의 쿠키를 붙이지도, 받은 쿠키를 저장하지도 않는다 (credentials: "omit") */
+  incognito?: boolean;
+  /** 단일 파일: 결과(받는 중) 파일 이름. 이어받기용은 "vkr-"로 시작해 엔진이 시작할 때 지우지 않는다 */
+  outName?: string;
+  /** 단일 파일 이어받기: 지난번에 받아 둔 위치 (없으면 처음부터) */
+  resume?: HttpCheckpoint;
 }
 
+/**
+ * 단일 파일을 어디까지 받았는지 (브라우저를 다시 켠 뒤 이어받기용).
+ * parallel: 앞부분(확인용)을 받은 뒤 piece 크기로 나눈 조각 중 끝난 번호들. seq: 앞에서부터 size바이트까지
+ */
+export type HttpCheckpoint =
+  | { mode: "parallel"; total: number; start: number; piece: number; done: number[] }
+  | { mode: "seq"; size: number; total?: number };
+
 export type JobState = "queued" | "preparing" | "downloading" | "muxing" | "saving" | "done" | "error" | "canceled";
+
+/** 실제로 일을 하는 중인 상태 (동시 다운로드 수를 셀 때) */
+export const RUNNING_STATES: ReadonlySet<JobState> = new Set(["preparing", "downloading", "muxing", "saving"]);
+/** 아직 끝나지 않은 상태 (순서를 기다리는 queued 포함) */
+export const ACTIVE_STATES: ReadonlySet<JobState> = new Set(["queued", ...RUNNING_STATES]);
+/** 끝난 상태 */
+export const FINAL_STATES: ReadonlySet<JobState> = new Set(["done", "error", "canceled"]);
 
 export interface JobInfo {
   jobId: string;
@@ -108,6 +139,10 @@ export interface JobInfo {
   segmentsDone?: number;
   segmentsTotal?: number;
   live?: boolean;
+  /** 생방송 녹화를 시작한 시각 (녹화 시간 표시) */
+  startedAt?: number;
+  /** 브라우저가 갑자기 꺼져 끊긴 녹화를 다시 켠 뒤 복구하는 중 */
+  recovering?: boolean;
   error?: string;
   downloadId?: number;
   /** 컴패니언이 직접 저장한 파일 경로 (유튜브) */
@@ -121,6 +156,10 @@ export interface JobInfo {
   thumbnail?: string;
   /** AI(MCP)가 시작한 작업 */
   byAi?: boolean;
+  /** 시크릿(사생활 보호) 창에서 시작한 작업: 일반 창 목록과 섞지 않고 디스크에 남기지 않는다 */
+  incognito?: boolean;
+  /** 브라우저를 다시 켜서 멈춘 작업. "resume": 받던 곳부터 이어받을 수 있음, "restart": 처음부터 다시 받아야 함 */
+  interrupted?: "resume" | "restart";
 }
 
 /** 대기열 항목 (UI에 보내는 모양) */
@@ -143,6 +182,8 @@ export interface QueueItem {
   addedAt: number;
   /** 브라우저를 다시 켠 뒤 복원됨 (쿠키 등 일부 헤더 없음) */
   restored?: boolean;
+  /** 시크릿 창에서 담은 항목 */
+  incognito?: boolean;
 }
 
 export interface Settings {
@@ -161,6 +202,8 @@ export interface Settings {
   speedDefaulted?: boolean;
   /** AI(MCP)가 컴패니언을 거쳐 VidKeep을 쓰도록 허용 (개인용 빌드) */
   aiControl: boolean;
+  /** 개인용: 영상을 찾은 페이지가 yt-dlp로 받을 수 있는 사이트인지 자동으로 확인 */
+  autoYtdlp: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -174,6 +217,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notify: true,
   preferredAudioLang: "ko",
   aiControl: false,
+  autoYtdlp: true,
 };
 
 /** 엔진(워커)이 보내는 진행 상황 */
@@ -185,6 +229,8 @@ export interface EngineProgress {
   segmentsTotal: number;
   percent?: number;
   warnings?: string[];
+  /** 단일 파일: 디스크에 확실히 써 둔 지점 (이어받기용) */
+  checkpoint?: HttpCheckpoint;
 }
 
 export interface EngineResult {

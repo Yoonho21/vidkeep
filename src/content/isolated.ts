@@ -36,12 +36,47 @@ function pageMeta() {
     title = title.replace(new RegExp(`\\s*[:|·\\-–—]\\s*${esc}\\s*$`, "i"), "");
   }
   if (!title.trim()) title = picked;
-  const thumbnail =
+  const declared =
     q('meta[property="og:image" i], meta[name="og:image" i]', "content") ??
     q('meta[name="twitter:image" i]', "content") ??
-    q('link[rel="image_src" i]', "href") ??
-    absolute(document.querySelector("video[poster]")?.getAttribute("poster"));
+    q('link[rel="image_src" i]', "href");
+  const thumbnail = freshImage(declared) ?? absolute(document.querySelector("video[poster]")?.getAttribute("poster")) ?? videoFrame();
   return { title, thumbnail };
+}
+
+// 페이지를 새로 읽지 않고 주소만 바뀌는 사이트(치지직 등)는 대표 이미지(og:image)를 처음 페이지 것 그대로 두는 경우가 많다.
+// 대표 이미지가 처음 보인 주소와 지금 주소가 다른데 이미지가 그대로면 지난 페이지 것으로 보고 쓰지 않는다
+let ogSeen: { url: string; img: string } | undefined;
+function freshImage(img: string | undefined): string | undefined {
+  if (!img) return undefined;
+  if (!ogSeen || ogSeen.img !== img) {
+    ogSeen = { url: location.href, img };
+    return img;
+  }
+  return ogSeen.url === location.href ? img : undefined;
+}
+
+// 대표 이미지를 쓸 수 없으면 재생 중인 영상의 한 장면을 작게 떠서 쓴다 (주소마다 한 번)
+const frames = new Map<string, string>();
+function videoFrame(): string | undefined {
+  const cached = frames.get(location.href);
+  if (cached) return cached;
+  const v = [...document.querySelectorAll("video")]
+    .filter((x) => x.readyState >= 2 && x.videoWidth > 0 && !x.paused)
+    .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+  if (!v) return undefined;
+  try {
+    const c = document.createElement("canvas");
+    c.width = 320;
+    c.height = Math.max(1, Math.round((320 * v.videoHeight) / v.videoWidth));
+    c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+    const url = c.toDataURL("image/jpeg", 0.7);
+    if (url.length < 100) return undefined;
+    frames.set(location.href, url);
+    return url;
+  } catch {
+    return undefined; // 다른 사이트 영상(교차 출처)이라 장면을 읽을 수 없음
+  }
 }
 
 let lastMeta = "";
@@ -95,9 +130,58 @@ function loadedByPage(url: string): boolean {
     return false;
   }
 }
+// 네이버 영상 플레이어 후보(JSON에서 찾은 것). 페이지가 실제로 그 조각/파일을 받기 시작하면 하나씩 보고한다
+interface NvodCandidate {
+  title?: string;
+  mp4s: { url: string; height?: number }[];
+  keys: string[];
+}
+const nvodWaiting: NvodCandidate[] = [];
+const nvodSent = new Set<string>();
+let nvodTimer: ReturnType<typeof setInterval> | undefined;
+function checkNvod() {
+  if (!nvodWaiting.length) {
+    if (nvodTimer) clearInterval(nvodTimer);
+    nvodTimer = undefined;
+    return;
+  }
+  let names: string[];
+  try {
+    names = performance.getEntriesByType("resource").map((e) => e.name);
+  } catch {
+    return;
+  }
+  for (let i = nvodWaiting.length - 1; i >= 0; i--) {
+    const c = nvodWaiting[i];
+    if (!names.some((n) => c.keys.some((k) => n.startsWith(k)))) continue;
+    nvodWaiting.splice(i, 1);
+    const id = c.mp4s[0].url.split("?")[0];
+    if (nvodSent.has(id)) continue;
+    nvodSent.add(id);
+    send({ type: "page.nvod", title: c.title?.slice(0, 300), mp4s: c.mp4s.slice(0, 8), pageUrl: location.href });
+  }
+}
+function addNvod(items: unknown) {
+  if (!Array.isArray(items)) return;
+  for (const it of items.slice(0, 40) as any[]) {
+    const mp4s = (Array.isArray(it?.mp4s) ? it.mp4s : [])
+      .filter((m: any) => typeof m?.url === "string" && /^https:\/\//i.test(m.url))
+      .map((m: any) => ({ url: String(m.url), height: Number(m.height) || undefined }));
+    const keys = (Array.isArray(it?.keys) ? it.keys : []).filter((k: unknown) => typeof k === "string" && /^https:\/\//i.test(k as string)) as string[];
+    if (!mp4s.length || !keys.length || nvodSent.has(mp4s[0].url.split("?")[0])) continue;
+    if (nvodWaiting.some((w) => w.keys[0] === keys[0])) continue;
+    nvodWaiting.push({ title: typeof it.title === "string" ? it.title : undefined, mp4s, keys });
+  }
+  // 받아 둔 다음 영상(미리 받은 목록)은 재생될 때까지 기다린다. 오래된 후보는 버린다
+  if (nvodWaiting.length > 60) nvodWaiting.splice(0, nvodWaiting.length - 60);
+  checkNvod();
+  nvodTimer ??= setInterval(checkNvod, 2000);
+}
+
 window.addEventListener("message", (e) => {
   if (e.source !== window || !e.data || e.data.__vidkeep__ !== true) return;
   const d = e.data;
+  if (d.type === "nvod") return addNvod(d.items);
   if (d.type === "eme" && typeof d.keySystem === "string") {
     send({ type: "page.eme", keySystem: d.keySystem.slice(0, 100), pageUrl: location.href });
   } else if (d.type === "sniff" && typeof d.url === "string" && (d.kind === "hls" || d.kind === "dash")) {
@@ -111,6 +195,8 @@ window.addEventListener("message", (e) => {
 
 // 미디어 요소가 새로 로드될 때 (loadstart는 버블링되지 않으므로 캡처 단계에서 받는다)
 document.addEventListener("loadstart", () => scheduleScan(300), true);
+// 대표 이미지가 없거나 지난 페이지 것이면 영상이 재생된 뒤 장면으로 썸네일을 다시 보낸다
+document.addEventListener("playing", () => setTimeout(sendMeta, 1500), true);
 document.addEventListener("DOMContentLoaded", () => {
   sendMeta(); // 제목은 DOM 변화로 미뤄지는 검사와 따로 즉시 보낸다
   scheduleScan(200);
@@ -129,4 +215,20 @@ if (isTop) {
     if (t) titleObs.observe(t, { childList: true, characterData: true, subtree: true });
   };
   document.addEventListener("DOMContentLoaded", watchTitle);
+}
+
+// 라이브 녹화 중 닫기 확인 (백그라운드가 녹화를 시작하면 켜고 끝나면 끈다, close-guard.ts)
+if (isTop) {
+  let guardOn = false;
+  const onBeforeUnload = (e: BeforeUnloadEvent) => {
+    e.preventDefault();
+    e.returnValue = ""; // 옛 브라우저용
+  };
+  api.runtime.onMessage.addListener((m: any) => {
+    if (m?.type !== "vk.guard") return;
+    const on = !!m.on;
+    if (on && !guardOn) window.addEventListener("beforeunload", onBeforeUnload);
+    else if (!on && guardOn) window.removeEventListener("beforeunload", onBeforeUnload);
+    guardOn = on;
+  });
 }

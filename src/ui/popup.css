@@ -302,6 +302,11 @@ main {
   color: var(--danger);
   border-color: transparent;
 }
+.badge.pick {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+}
 .badge.live {
   background: var(--danger);
   color: #fff;
@@ -466,6 +471,21 @@ select.variant {
 }
 .job .meta.details span {
   white-space: nowrap;
+}
+/* 녹화 중: 빨간 점 + 녹화 시간 */
+.job .meta.details .rec-time {
+  color: var(--danger);
+  font-weight: 600;
+}
+.job .meta.details .rec-time::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: 1px;
 }
 .job .folder {
   display: flex;
@@ -879,6 +899,15 @@ select.variant.small {
 .ai-status.err {
   color: var(--danger);
 }
+.ai-box {
+  display: grid;
+  gap: 6px;
+}
+.ai-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
 .ai-cmd {
   display: flex;
   gap: 6px;
@@ -893,6 +922,7 @@ select.variant.small {
   border: 1px solid var(--border);
   font: 11px/1.4 ui-monospace, Consolas, monospace;
   word-break: break-all;
+  white-space: pre-wrap;
   user-select: all;
 }
 .ai-cmd .btn {

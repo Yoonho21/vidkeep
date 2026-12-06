@@ -17,3 +17,6 @@ test/debug/
 test/media/
 # 실사이트 시험 기록 (PC 경로·접속 토큰 포함)
 test/screenshots/real/
+# PC 경로(사용자 이름)가 찍히는 시험 캡처는 올리지 않는다
+test/screenshots/ai-settings*.png
+test/screenshots/live-recording-time.png

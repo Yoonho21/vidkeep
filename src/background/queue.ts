@@ -2,19 +2,20 @@
 import type { DetectedMedia, QueueItem } from "../shared/types";
 import { COMPANION_MISSING, companionCall } from "./companion";
 import { enqueue, pickMedia, suggestSave } from "./jobs";
-import { changed, QueueInternal, state, tabMedia } from "./store";
+import { choicesOf, resolveChoice } from "../shared/choices";
+import { changed, isPrivateTab, QueueInternal, sameSpace, state, tabMedia } from "./store";
 
 function newQid() {
   return `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
 function variantList(m: DetectedMedia) {
-  return m.variants.map((v) => ({ id: v.id, label: v.label, audioOnly: v.audioOnly }));
+  return choicesOf(m).map((v) => ({ id: v.id, label: v.label, audioOnly: v.audioOnly }));
 }
 
-/** UI로 보낼 모양 (헤더 등 내부 정보 제외) */
-export function queueView(): QueueItem[] {
-  return state.queue.map(({ src, ...q }) => q);
+/** UI로 보낼 모양 (헤더 등 내부 정보 제외). 일반 창과 시크릿 창은 각자 자기 대기열만 본다 */
+export function queueView(incognito = false): QueueItem[] {
+  return state.queue.filter((q) => sameSpace(q, incognito)).map(({ src, ...q }) => q);
 }
 
 export function findQueued(tabId: number, mediaId: string) {
@@ -22,7 +23,7 @@ export function findQueued(tabId: number, mediaId: string) {
 }
 
 function makeItem(tabId: number, m: DetectedMedia, variantId: string, audioOnly: boolean): QueueInternal {
-  const v = m.variants.find((x) => x.id === variantId) ?? m.variants[0];
+  const v = resolveChoice(m, variantId)!;
   const title = m.title || state.meta.get(tabId)?.title || "video";
   return {
     qid: newQid(),
@@ -40,6 +41,7 @@ function makeItem(tabId: number, m: DetectedMedia, variantId: string, audioOnly:
     live: m.live,
     variants: variantList(m),
     addedAt: Date.now(),
+    incognito: isPrivateTab(tabId) || undefined,
     src: structuredClone({ ...m, title }),
   };
 }
@@ -55,7 +57,7 @@ export function queueAdd(tabId: number, mediaId: string, variantId: string, audi
   if (m.live) throw new Error("생방송 녹화는 대기열에 담을 수 없습니다. 바로 녹화를 눌러 주세요.");
   state.queue.push(makeItem(tabId, m, variantId, audioOnly));
   changed();
-  return { added: true, position: state.queue.length };
+  return { added: true, position: queueView(isPrivateTab(tabId)).length };
 }
 
 /** 이 페이지에서 받을 수 있는 영상을 모두 담는다 (기본 화질) */
@@ -92,8 +94,8 @@ export function queueMove(qid: string, delta: number) {
 export function queueSetVariant(qid: string, variantId: string) {
   const q = state.queue.find((x) => x.qid === qid);
   if (!q) throw new Error("대기열 항목을 찾을 수 없습니다.");
-  const v = q.src.variants.find((x) => x.id === variantId);
-  if (!v) throw new Error("없는 화질입니다.");
+  if (!choicesOf(q.src).some((x) => x.id === variantId)) throw new Error("없는 화질입니다.");
+  const v = resolveChoice(q.src, variantId)!;
   q.variantId = v.id;
   q.variantLabel = v.label;
   q.audioOnly = !!v.audioOnly;
@@ -101,8 +103,8 @@ export function queueSetVariant(qid: string, variantId: string) {
   return true;
 }
 
-export function queueClear() {
-  state.queue = [];
+export function queueClear(incognito = false) {
+  state.queue = state.queue.filter((q) => !sameSpace(q, incognito));
   changed();
   return true;
 }
@@ -117,15 +119,17 @@ let starting = false;
  * 대기열을 모두 받기 시작한다.
  * opts.byAi: AI(MCP)가 부른 경우. 폴더 선택 창을 띄우지 않고 기본 폴더에 받는다.
  */
-export async function queueStart(opts: { byAi?: boolean } = {}): Promise<{ started: number; failed: string[]; canceled?: boolean }> {
+export async function queueStart(opts: { byAi?: boolean; incognito?: boolean } = {}): Promise<{ started: number; failed: string[]; canceled?: boolean }> {
+  const incognito = !!opts.incognito;
+  const mine = () => state.queue.filter((q) => sameSpace(q, incognito));
   if (starting) throw new Error("이미 시작하는 중입니다.");
-  if (!state.queue.length) throw new Error("대기열이 비어 있습니다.");
+  if (!mine().length) throw new Error("대기열이 비어 있습니다.");
   starting = true;
   try {
     let folder: string | undefined;
     if (__PERSONAL__ && state.settings.saveAs && !opts.byAi) {
       try {
-        const r = await companionCall<{ path?: string }>("pickFolder", { count: state.queue.length }, 30 * 60_000);
+        const r = await companionCall<{ path?: string }>("pickFolder", { count: mine().length, private: incognito }, 30 * 60_000);
         if (!r?.path) return { started: 0, failed: [], canceled: true };
         folder = r.path;
       } catch (e: any) {
@@ -135,7 +139,7 @@ export async function queueStart(opts: { byAi?: boolean } = {}): Promise<{ start
     }
     const sep = folder?.includes("\\") ? "\\" : "/";
     const used = new Set<string>();
-    const items = [...state.queue];
+    const items = mine();
     let started = 0;
     const failed: string[] = [];
     for (const q of items) {
@@ -149,7 +153,7 @@ export async function queueStart(opts: { byAi?: boolean } = {}): Promise<{ start
           used.add(`${name}.${s.ext}`.toLowerCase());
           targetPath = `${folder.replace(/[\\/]+$/, "")}${sep}${name}.${s.ext}`;
         }
-        enqueue(q.tabId, q.mediaId, q.variantId, q.audioOnly, { targetPath, snapshot: q.src, uniqueTarget: true, byAi: opts.byAi });
+        enqueue(q.tabId, q.mediaId, q.variantId, q.audioOnly, { targetPath, snapshot: q.src, uniqueTarget: true, byAi: opts.byAi, incognito: !!q.incognito });
         started++;
         queueRemove(q.qid);
       } catch (e: any) {

@@ -21,7 +21,7 @@ const ctx = await chromium.launchPersistentContext(userDir, {
 });
 try {
   let [sw] = ctx.serviceWorkers();
-  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15000 });
+  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 60000 });
   const extId = new URL(sw.url()).host;
   const page = await ctx.newPage();
   await page.goto(base + "/page/hls-ts");

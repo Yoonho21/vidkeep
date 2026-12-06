@@ -8,7 +8,7 @@ export type UiRequest =
   | { type: "ui.stopLive"; jobId: string }
   | { type: "ui.retry"; jobId: string }
   | { type: "ui.removeJob"; jobId: string }
-  | { type: "ui.clearFinished" }
+  | { type: "ui.clearFinished"; incognito?: boolean }
   | { type: "ui.dismissMedia"; tabId: number; mediaId: string }
   | { type: "ui.rescan"; tabId: number }
   | { type: "ui.openFile"; downloadId: number }
@@ -22,8 +22,8 @@ export type UiRequest =
   | { type: "ui.queueRemove"; qid: string }
   | { type: "ui.queueMove"; qid: string; delta: number }
   | { type: "ui.queueSetVariant"; qid: string; variantId: string }
-  | { type: "ui.queueClear" }
-  | { type: "ui.queueStart" };
+  | { type: "ui.queueClear"; incognito?: boolean }
+  | { type: "ui.queueStart"; incognito?: boolean };
 
 export interface UiState {
   tabId: number;
@@ -32,6 +32,8 @@ export interface UiState {
   queue: QueueItem[];
   settings: Settings;
   pageUsesEme: boolean;
+  /** 이 화면이 시크릿 창의 것인가 (목록은 그 창 종류의 것만 담긴다) */
+  incognito: boolean;
   browser: "chrome" | "firefox";
   version: string;
   /** AI(MCP) 연결 상태 (개인용 빌드) */
@@ -56,6 +58,8 @@ export interface DomMediaItem {
 export type ContentMessage =
   | { type: "page.media"; items: DomMediaItem[]; title: string; thumbnail?: string; pageUrl: string }
   | { type: "page.sniff"; url: string; kind: "hls" | "dash"; pageUrl: string }
+  /** 네이버 영상 플레이어(치지직 클립 등)의 화질별 MP4 */
+  | { type: "page.nvod"; title?: string; mp4s: { url: string; height?: number }[]; pageUrl: string }
   | { type: "page.eme"; keySystem: string; pageUrl: string }
   | { type: "page.meta"; title: string; thumbnail?: string; pageUrl: string };
 
@@ -64,6 +68,7 @@ export type EngineCommand =
   | { cmd: "start"; plan: JobPlan }
   | { cmd: "cancel"; jobId: string }
   | { cmd: "stopLive"; jobId: string }
+  | { cmd: "recover"; jobId: string; roles: ("muxed" | "video" | "audio")[]; ext: string; audioOnly: boolean }
   | { cmd: "release"; jobId: string; opfsName: string; blobUrl?: string }
   | { cmd: "makeBlobUrl"; opfsName: string; ext: string }
   | { cmd: "ping" };
@@ -74,7 +79,11 @@ export type EngineEvent =
   | { ev: "failed"; jobId: string; error: string };
 
 /** 워커 내부 메시지 */
-export type WorkerIn = { cmd: "start"; plan: JobPlan } | { cmd: "cancel"; jobId: string } | { cmd: "stopLive"; jobId: string };
+export type WorkerIn =
+  | { cmd: "start"; plan: JobPlan }
+  | { cmd: "cancel"; jobId: string }
+  | { cmd: "stopLive"; jobId: string }
+  | { cmd: "recover"; jobId: string; roles: ("muxed" | "video" | "audio")[]; ext: string; audioOnly: boolean };
 export type WorkerOut =
   | { ev: "progress"; p: EngineProgress }
   | { ev: "done"; r: EngineResult }

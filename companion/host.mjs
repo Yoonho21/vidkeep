@@ -1,34 +1,37 @@
 // VidKeep 컴패니언: 브라우저 네이티브 메시징으로 요청을 받아 이 PC의 yt-dlp를 실행한다 (개인용 빌드 전용).
 // 프로토콜: [4바이트 길이(LE)][UTF-8 JSON]. 요청 {id, cmd, ...} → 응답 {id, ok, result|error}, 이벤트 {ev, ...}
-import { spawn } from "node:child_process";
-import crypto from "node:crypto";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { folderDialog, saveDialog } from "./dialogs.mjs";
 import {
-  STORE_DIR,
-  MCP_TOKEN_FILE,
+  childEnv,
   cleanupPartial,
   downloadArgs,
   downloadsDir,
   ensureDir,
   freeBase,
+  isMediaExt,
   isOpenableMedia,
   killTree,
-  redactUrls,
-  mcpPipeName,
   progressTracker,
+  redactUrls,
+  runQuiet,
   runYtdlp,
   safeName,
   safeSub,
   scheduleYtdlpUpdate,
+  STORE_DIR,
   tools,
   ytdlpVersion,
 } from "./lib.mjs";
+import { ytdlpPage } from "./sites.mjs";
+import { createMcpPipe } from "./mcp-pipe.mjs";
+import { chosenTarget, isRememberedTarget, norm, rememberFolder, rememberTarget, startDir, store } from "./targets.mjs";
 
-const VERSION = "1.5.1";
+const VERSION = "1.7.0";
 const LOG = path.join(os.tmpdir(), "vidkeep-companion.log");
 const LOG_MAX = 1024 * 1024;
 const log = (...a) => {
@@ -66,7 +69,8 @@ process.stdin.on("data", (chunk) => {
     handle(req).then(
       (result) => send({ id: req.id, ok: true, result }),
       (e) => {
-        log("error", req.cmd, String(e?.message ?? e));
+        // 시크릿 창의 요청은 기록 파일에 아무 것도 남기지 않는다 (언제 무엇을 했는지도)
+        if (!req.private) log("error", req.cmd, String(e?.message ?? e));
         send({ id: req.id, ok: false, error: String(e?.message ?? e) });
       },
     );
@@ -76,187 +80,94 @@ process.stdin.on("end", () => {
   // 브라우저가 연결을 끊으면 진행 중인 작업도 정리한다
   for (const j of jobs.values()) killTree(j.proc.pid);
   abortAllWrites();
-  mcpStop();
+  mcpPipe.stop();
   process.exit(0);
 });
 
 // ---------- 유효성 ----------
-const YT_URL = /^https:\/\/(www\.|m\.|music\.)?(youtube\.com\/(watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)/i;
+// yt-dlp로 받을 수 있는 주소: sites.mjs의 영상 페이지만 (아무 주소나 yt-dlp에 넘기지 않는다)
+const okPage = (url) => !!ytdlpPage(url);
+/**
+ * 목록에 없는 사이트의 페이지 주소 (확장이 "yt-dlp로 받을 수 있는지" 자동으로 확인한 주소).
+ * yt-dlp의 범용 처리기(generic)는 끄고(--ies default,-generic) 그 사이트 전용 처리기가 있을 때만 쓴다
+ */
+// 시험용: 로컬 시험 서버의 가짜 라이브(m3u8 주소)를 yt-dlp 범용 처리기로 받게 한다
+const TEST_GENERIC = process.env.VIDKEEP_TEST_GENERIC === "1";
+function autoPage(url) {
+  if (TEST_GENERIC) return /^http:\/\/127\.0\.0\.1:\d+\//.test(String(url));
+  try {
+    const u = new URL(String(url));
+    return (u.protocol === "https:" || u.protocol === "http:") && !/^(localhost|127\.|10\.|192\.168\.|\[)/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+/** 받을 수 있는 주소인가. auto: 목록 밖 주소를 자동 확인으로 허용 */
+function checkPage(url, auto) {
+  if (okPage(url)) return [];
+  if (auto && autoPage(url)) return TEST_GENERIC ? [] : ["--ies", "default,-generic"];
+  throw new Error("yt-dlp로 받는 사이트의 영상 주소가 아닙니다.");
+}
 function insideDownloads(p) {
   const root = path.resolve(downloadsDir()) + path.sep;
   return path.resolve(p).toLowerCase().startsWith(root.toLowerCase());
 }
 
-// ---------- 사용자가 저장 창에서 고른 위치 (이 목록에 있는 경로만 쓰기·열기를 허용) ----------
-const STORE = path.join(STORE_DIR, "companion.json");
-function loadStore() {
-  try {
-    const s = JSON.parse(fs.readFileSync(STORE, "utf8"));
-    const strs = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string") : []);
-    return { lastDir: typeof s.lastDir === "string" ? s.lastDir : undefined, targets: strs(s.targets), folders: strs(s.folders) };
-  } catch {
-    return { targets: [], folders: [] };
-  }
+/** 고른 위치에 쓸 수 있는 형식인가: 영상·음성만 (실행 파일·스크립트 이름으로 쓰지 않는다) */
+function checkMediaDest(p) {
+  if (!isOpenableMedia(p)) throw new Error("영상·음성 형식으로만 저장할 수 있습니다.");
 }
-const store = loadStore();
-function saveStore() {
-  try {
-    fs.mkdirSync(STORE_DIR, { recursive: true });
-    store.targets = store.targets.slice(-500);
-    store.folders = store.folders.slice(-50);
-    fs.writeFileSync(STORE, JSON.stringify(store));
-  } catch {}
-}
-const norm = (p) => path.resolve(p).toLowerCase();
-const stem = (p) => norm(p).slice(0, norm(p).length - path.extname(p).length);
-function rememberTarget(p) {
-  store.targets = store.targets.filter((x) => norm(x) !== norm(p));
-  store.targets.push(path.resolve(p));
-  saveStore();
-}
-/** 저장 창에서 고른 경로인가 (확장자만 다른 것은 허용: 실제 결과 형식이 다를 수 있음) */
-function chosenTarget(p) {
-  if (!p || !path.isAbsolute(String(p))) return false;
-  if (store.targets.some((x) => stem(x) === stem(String(p)))) return true;
-  // 폴더 선택 창에서 고른 폴더 바로 아래 파일 (대기열 모두 받기)
-  const dir = norm(path.dirname(String(p)));
-  return store.folders.some((f) => norm(f) === dir);
-}
+let picking = false;
 // 시험용: 지정하면 "열기"가 앱을 띄우지 않고 이 파일에 경로만 적는다
 const TEST_OPEN_LOG = process.env.VIDKEEP_TEST_OPEN_LOG && path.isAbsolute(process.env.VIDKEEP_TEST_OPEN_LOG) ? process.env.VIDKEEP_TEST_OPEN_LOG : undefined;
-const allowedPlace =(p) => insideDownloads(p) || store.targets.some((x) => norm(x) === norm(p));
+const allowedPlace = (p) => insideDownloads(p) || isRememberedTarget(p);
 
 const EXT_LABEL = { mp4: "MP4 동영상", mkv: "MKV 동영상", webm: "WebM 동영상", m4a: "M4A 음성", mp3: "MP3 음성", ts: "TS 동영상", mov: "MOV 동영상" };
-const PICK_PS = `
-Add-Type -AssemblyName System.Windows.Forms
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.Opacity = 0
-$owner.StartPosition = 'CenterScreen'; $owner.Size = New-Object System.Drawing.Size(1,1)
-$owner.Show(); $owner.Activate()
-$d = New-Object System.Windows.Forms.SaveFileDialog
-$d.Title = $env:VK_TITLE
-if ($env:VK_DIR -and (Test-Path -LiteralPath $env:VK_DIR)) { $d.InitialDirectory = $env:VK_DIR }
-$d.FileName = $env:VK_NAME
-$d.Filter = $env:VK_FILTER
-$d.DefaultExt = $env:VK_EXT
-$d.AddExtension = $true
-$d.OverwritePrompt = $true
-if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output ('VKPATH ' + $d.FileName) }
-$owner.Close()
-`;
-const FOLDER_PS = `
-Add-Type -AssemblyName System.Windows.Forms
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.Opacity = 0
-$owner.StartPosition = 'CenterScreen'; $owner.Size = New-Object System.Drawing.Size(1,1)
-$owner.Show(); $owner.Activate()
-$d = New-Object System.Windows.Forms.FolderBrowserDialog
-$d.Description = $env:VK_TITLE
-try { $d.UseDescriptionForTitle = $true } catch {}
-if ($env:VK_DIR -and (Test-Path -LiteralPath $env:VK_DIR)) { $d.SelectedPath = $env:VK_DIR; try { $d.InitialDirectory = $env:VK_DIR } catch {} }
-$d.ShowNewFolderButton = $true
-if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output ('VKPATH ' + $d.SelectedPath) }
-$owner.Close()
-`;
-// PowerShell 7(.NET 8)이 있으면 새 모양의 폴더 선택 창이 뜬다. 없으면 Windows PowerShell 5.1
-const PWSH = (() => {
-  const la = process.env.LOCALAPPDATA || "";
-  for (const p of [path.join(process.env.ProgramFiles || "C:\\Program Files", "PowerShell", "7", "pwsh.exe"), path.join(la, "Microsoft", "WindowsApps", "pwsh.exe")]) {
-    try {
-      if (fs.existsSync(p)) return p;
-    } catch {}
-  }
-  return "powershell.exe";
-})();
-function runDialog(exe, script, env) {
-  return new Promise((resolve, reject) => {
-    const ps = spawn(exe, ["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
-      env: { ...process.env, ...env },
-      windowsHide: false,
-    });
-    let s = "";
-    let err = "";
-    ps.stdout.on("data", (d) => (s += d.toString("utf8")));
-    ps.stderr.on("data", (d) => (err += d.toString("utf8")));
-    ps.on("error", reject);
-    ps.on("close", (code) => {
-      if (code !== 0) {
-        log("dialog failed", exe, code, err.slice(0, 500));
-        reject(new Error(`대화 상자 실행 실패 (${code})`));
-      } else resolve(s);
-    });
-  });
-}
 // 자동 시험용: 브라우저를 이 환경 변수와 함께 띄우면 창을 띄우지 않고 이 폴더를 고른 것으로 한다
 // (사용자 화면에 실제 저장 창이 뜨지 않게 하기 위함. lastDir은 바꾸지 않는다)
 const TEST_PICK = process.env.VIDKEEP_TEST_PICK_DIR && path.isAbsolute(process.env.VIDKEEP_TEST_PICK_DIR) ? path.resolve(process.env.VIDKEEP_TEST_PICK_DIR) : undefined;
 
-async function pickFolder({ count }) {
+// private: 시크릿 창의 요청. 고른 위치를 디스크 기록(companion.json)에 남기지 않는다
+async function pickFolder({ count, private: priv }) {
   if (picking) throw new Error("이미 저장 위치 창이 열려 있습니다.");
   if (TEST_PICK) {
-    store.folders = store.folders.filter((x) => norm(x) !== norm(TEST_PICK));
-    store.folders.push(TEST_PICK);
-    saveStore();
+    rememberFolder(TEST_PICK, { last: false, temp: !!priv });
     return { path: TEST_PICK };
   }
-  const dir = store.lastDir && fs.existsSync(store.lastDir) ? store.lastDir : path.join(downloadsDir(), "VidKeep");
+  const dir = startDir(path.join(downloadsDir(), "VidKeep"));
   ensureDir(dir);
   picking = true;
   try {
-    const env = { VK_TITLE: `VidKeep - 저장 폴더 선택${count ? ` (${count}개)` : ""}`, VK_DIR: dir };
-    let out;
-    try {
-      out = await runDialog(PWSH, FOLDER_PS, env);
-    } catch {
-      out = await runDialog("powershell.exe", FOLDER_PS, env);
-    }
-    const m = out.match(/VKPATH (.+)/);
-    if (!m) return { canceled: true };
-    const chosen = path.resolve(m[1].trim());
-    store.lastDir = chosen;
-    store.folders = store.folders.filter((x) => norm(x) !== norm(chosen));
-    store.folders.push(chosen);
-    saveStore();
+    const picked = await folderDialog({ VK_TITLE: `VidKeep - 저장 폴더 선택${count ? ` (${count}개)` : ""}`, VK_DIR: dir }, priv ? undefined : log);
+    if (!picked) return { canceled: true };
+    const chosen = path.resolve(picked);
+    rememberFolder(chosen, { temp: !!priv });
     return { path: chosen };
   } finally {
     picking = false;
   }
 }
 
-let picking = false;
-async function pickSave({ name, ext }) {
+async function pickSave({ name, ext, private: priv }) {
   if (picking) throw new Error("이미 저장 위치 창이 열려 있습니다.");
-  const e = String(ext || "mp4").replace(/[^a-z0-9]/gi, "").toLowerCase() || "mp4";
+  let e = String(ext || "mp4").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  if (!isMediaExt(e)) e = "mp4";
   if (TEST_PICK) {
     const chosen = path.join(TEST_PICK, `${safeName(name)}.${e}`);
-    rememberTarget(chosen);
+    rememberTarget(chosen, { temp: !!priv });
     return { path: chosen };
   }
   const label = EXT_LABEL[e] || `${e.toUpperCase()} 파일`;
-  const dir = store.lastDir && fs.existsSync(store.lastDir) ? store.lastDir : path.join(downloadsDir(), "VidKeep");
+  const dir = startDir(path.join(downloadsDir(), "VidKeep"));
   picking = true;
   try {
-    const out = await new Promise((resolve, reject) => {
-      const ps = spawn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(PICK_PS, "utf16le").toString("base64")],
-        {
-          env: { ...process.env, VK_TITLE: "VidKeep - 저장 위치 선택", VK_DIR: dir, VK_NAME: `${safeName(name)}.${e}`, VK_FILTER: `${label} (*.${e})|*.${e}|모든 파일 (*.*)|*.*`, VK_EXT: e },
-          windowsHide: false,
-        },
-      );
-      let s = "";
-      ps.stdout.on("data", (d) => (s += d.toString("utf8")));
-      ps.on("error", reject);
-      ps.on("close", () => resolve(s));
-    });
-    const m = out.match(/VKPATH (.+)/);
-    if (!m) return { canceled: true };
-    const chosen = path.resolve(m[1].trim());
-    store.lastDir = path.dirname(chosen);
-    rememberTarget(chosen);
+    const picked = await saveDialog({ VK_TITLE: "VidKeep - 저장 위치 선택", VK_DIR: dir, VK_NAME: `${safeName(name)}.${e}`, VK_FILTER: `${label} (*.${e})|*.${e}`, VK_EXT: e }, priv ? undefined : log);
+    if (!picked) return { canceled: true };
+    let chosen = path.resolve(picked);
+    // 이름을 영상이 아닌 확장자로 바꿔 적었으면 원래 형식으로 되돌린다
+    if (!isOpenableMedia(chosen)) chosen += `.${e}`;
+    if (!priv) store.lastDir = path.dirname(chosen);
+    rememberTarget(chosen, { temp: !!priv });
     return { path: chosen };
   } finally {
     picking = false;
@@ -264,16 +175,16 @@ async function pickSave({ name, ext }) {
 }
 
 /** 브라우저가 다운로드 폴더에 저장한 파일을 사용자가 고른 위치로 옮긴다 */
-function moveFile({ from, to, unique }) {
+function moveFile({ from, to, unique, private: priv }) {
   from = String(from || "");
   if (!path.isAbsolute(from) || !fs.existsSync(from)) throw new Error("옮길 파일을 찾을 수 없습니다.");
   // 브라우저 다운로드 폴더를 바꿔 둔 경우도 있으므로, 다운로드 폴더 밖이면 방금 받은 영상·음성 파일만 허용한다
-  if (!insideDownloads(from)) {
-    const st = fs.statSync(from);
-    const media = /\.(mp4|m4v|mkv|webm|mov|ts|m4a|mp3|aac|ogg|opus|flac|wav)$/i.test(from);
-    if (!st.isFile() || !media || Date.now() - st.mtimeMs > 10 * 60_000) throw new Error("옮길 수 없는 파일입니다 (방금 받은 영상 파일이 아님).");
-  }
-  if (!chosenTarget(to)) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+  const st = fs.statSync(from);
+  if (!st.isFile() || !isOpenableMedia(from)) throw new Error("옮길 수 없는 파일입니다 (영상·음성 파일이 아님).");
+  if (!insideDownloads(from) && Date.now() - st.mtimeMs > 10 * 60_000) throw new Error("옮길 수 없는 파일입니다 (방금 받은 영상 파일이 아님).");
+  const kind = chosenTarget(to);
+  if (!kind) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+  if (kind === "folder") unique = true;
   let dest = path.resolve(String(to));
   const fe = path.extname(from);
   if (fe && path.extname(dest).toLowerCase() !== fe.toLowerCase()) dest = dest.slice(0, dest.length - path.extname(dest).length) + fe;
@@ -294,7 +205,7 @@ function moveFile({ from, to, unique }) {
     fs.copyFileSync(from, dest);
     fs.rmSync(from, { force: true });
   }
-  rememberTarget(dest);
+  rememberTarget(dest, { temp: !!priv });
   return { path: dest };
 }
 
@@ -306,17 +217,19 @@ function cleanExt(ext) {
   const e = String(ext || "").replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 5);
   return e || undefined;
 }
-function writeOpen({ target, unique, ext }) {
-  if (!chosenTarget(target)) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+function writeOpen({ target, unique, ext, private: priv }) {
+  const kind = chosenTarget(target);
+  if (!kind) throw new Error("저장 창에서 고른 위치가 아닙니다.");
   let dest = path.resolve(String(target));
   const e = cleanExt(ext);
   if (e && path.extname(dest).toLowerCase() !== `.${e}`) dest = dest.slice(0, dest.length - path.extname(dest).length) + `.${e}`;
+  checkMediaDest(dest);
   ensureDir(path.dirname(dest));
   const handle = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   // 이름이 점으로 시작해야 번호 붙이기(freeBase) 검사에 걸리지 않는다
   const tmp = path.join(path.dirname(dest), `.vidkeep-${handle}.part`);
   const fd = fs.openSync(tmp, "w");
-  writes.set(handle, { fd, tmp, dest, unique: !!unique, size: 0 });
+  writes.set(handle, { fd, tmp, dest, unique: !!unique || kind === "folder", size: 0, priv: !!priv });
   return { handle };
 }
 function writeChunk({ handle, data }) {
@@ -348,7 +261,7 @@ function writeClose({ handle, abort }) {
     fs.rmSync(dest, { force: true });
   }
   fs.renameSync(w.tmp, dest);
-  rememberTarget(dest);
+  rememberTarget(dest, { temp: w.priv });
   return { path: dest, size: w.size };
 }
 function abortAllWrites() {
@@ -372,7 +285,15 @@ async function handle(req) {
       return { version: VERSION, ytdlp: tools.ytdlp, ytdlpVersion: ytdlpVersion(), ffmpeg: !!tools.ffmpeg, deno: !!tools.deno, downloads: downloadsDir() };
     }
     case "info":
-      return info(req.url);
+      return info(req.url, req.auto);
+    case "probe":
+      return probe(req.url);
+    case "recStart":
+      return recStart(req);
+    case "recStop":
+      return recSignal(req.jobId, "stop");
+    case "recAttach":
+      return recAttach(req.jobId);
     case "download":
       return download(req);
     case "pickSave":
@@ -387,7 +308,12 @@ async function handle(req) {
       return writeChunk(req);
     case "writeClose":
       return writeClose(req);
+    case "discardPartial":
+      return discardPartial(req);
+    case "toMp3":
+      return toMp3(req);
     case "cancel": {
+      if (recs.has(req.jobId)) return recSignal(req.jobId, "cancel");
       const j = jobs.get(req.jobId);
       if (j) {
         j.canceled = true;
@@ -396,9 +322,9 @@ async function handle(req) {
       return true;
     }
     case "mcpEnable":
-      return mcpEnable(req);
+      return mcpPipe.enable(req);
     case "mcpReply":
-      return mcpReply(req);
+      return mcpPipe.reply(req);
     case "open":
     case "reveal": {
       const p = String(req.path || "");
@@ -417,10 +343,33 @@ async function handle(req) {
   }
 }
 
-async function info(url) {
-  if (!YT_URL.test(url)) throw new Error("유튜브 주소가 아닙니다.");
-  const { done } = runYtdlp(["-J", "--no-warnings", "--no-playlist", "--skip-download", url]);
-  const j = JSON.parse(await done);
+async function info(url, auto) {
+  const extra = checkPage(url, auto);
+  const { done } = runYtdlp(["-J", "--no-warnings", "--no-playlist", "--skip-download", ...extra, "--", url]);
+  return infoOf(JSON.parse(await done));
+}
+
+/**
+ * 목록에 없는 사이트의 페이지를 yt-dlp가 받을 수 있는지 확인한다 (확장이 영상을 찾은 페이지에서만 묻는다).
+ * 그 사이트 전용 처리기가 없으면 yt-dlp는 사이트에 접속하지 않고 바로 "Unsupported URL"로 끝난다 → {supported: false}
+ */
+async function probe(url) {
+  if (!autoPage(url)) return { supported: false };
+  const { proc, done } = runYtdlp(["-J", "--no-warnings", "--no-playlist", "--skip-download", "--socket-timeout", "15", ...(TEST_GENERIC ? [] : ["--ies", "default,-generic"]), "--", url]);
+  const timer = setTimeout(() => killTree(proc.pid), 45_000);
+  try {
+    const j = JSON.parse(await done);
+    return { supported: true, extractor: j.extractor_key || j.extractor, ...infoOf(j) };
+  } catch (e) {
+    const msg = String(e?.message ?? e);
+    if (/unsupported url|no suitable extractor/i.test(msg)) return { supported: false };
+    return { supported: true, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function infoOf(j) {
   const fmts = j.formats || [];
   const heights = [...new Set(fmts.filter((f) => f.vcodec && f.vcodec !== "none" && f.height).map((f) => Math.min(f.height, f.width || f.height)))].sort((a, b) => b - a);
   const audio = fmts.filter((f) => f.acodec && f.acodec !== "none" && (!f.vcodec || f.vcodec === "none"));
@@ -431,7 +380,8 @@ async function info(url) {
     duration: j.duration,
     thumbnail: j.thumbnail,
     uploader: j.uploader,
-    live: j.is_live === true || j.live_status === "is_live",
+    // (시험: 범용 처리기는 가짜 라이브를 생방송으로 알아보지 못하므로 주소로 정한다)
+    live: j.is_live === true || j.live_status === "is_live" || (TEST_GENERIC && /ytlive/.test(String(j.webpage_url || ""))),
     drm: fmts.length > 0 && fmts.every((f) => f.has_drm),
     heights,
     audioKbps: bestAudio?.abr ? Math.round(bestAudio.abr) : undefined,
@@ -439,18 +389,27 @@ async function info(url) {
 }
 
 function download(req) {
-  const { jobId, url, height, audioOnly, container = "mp4", subfolder = "VidKeep", filename, target, unique } = req;
-  if (!YT_URL.test(url)) throw new Error("유튜브 주소가 아닙니다.");
+  const { jobId, url, height, audioOnly, audioFormat, container = "mp4", subfolder = "VidKeep", filename, target, unique, private: priv, resumeBase } = req;
+  const extra = checkPage(url, req.auto);
   if (jobs.has(jobId)) throw new Error("이미 진행 중인 작업입니다.");
-  if (target && !chosenTarget(target)) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+  const kind = target ? chosenTarget(target) : undefined;
+  if (target && !kind) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+  const uniq = !!unique || kind === "folder";
   // target: 사용자가 저장 창에서 미리 고른 경로 (확장자는 실제 형식에 맞춘다)
   const outDir = target ? path.dirname(path.resolve(target)) : path.join(downloadsDir(), safeSub(subfolder));
   ensureDir(outDir);
   let base = target ? safeName(path.basename(target, path.extname(target))) : safeName(filename);
-  if (target && unique) base = freeBase(outDir, base);
-  const args = downloadArgs({ outDir, base, height, audioOnly, container, overwrite: !!(target && !unique) });
-  args.push(url);
-  log("download", jobId, args.join(" "));
+  // 이어받기(브라우저를 다시 켠 뒤): 지난번 이름 그대로 받아야 yt-dlp가 받다 만 .part 파일에 이어 붙인다.
+  // 지난번 이름은 이 작업에서 나올 수 있는 이름(같은 이름 또는 "이름 (번호)")일 때만 받아들인다
+  const resumed = resumeBase ? resumeName(base, resumeBase, target && uniq) : undefined;
+  if (resumed) base = resumed;
+  else if (target && uniq) base = freeBase(outDir, base);
+  const args = downloadArgs({ outDir, base, height, audioOnly, audioFormat: audioFormat === "mp3" ? "mp3" : undefined, container: container === "mkv" ? "mkv" : "mp4", overwrite: !!(target && !uniq && !resumed) });
+  args.push(...extra, "--", url);
+  // 기록에는 영상 제목·저장 경로를 남기지 않는다 (무엇을 받았는지가 임시 폴더 기록에 쌓이지 않게)
+  // (주소는 log가 ? 뒤를 가려 사이트·경로만 남는다)
+  // 시크릿 창의 작업은 받았다는 사실(시각)도 남기지 않는다
+  if (!priv) log("download", jobId, url, { height, audioOnly: !!audioOnly, container, target: !!target });
 
   const track = progressTracker();
   let file;
@@ -474,7 +433,7 @@ function download(req) {
     () => {
       jobs.delete(jobId);
       if (!file || !fs.existsSync(file)) return send({ ev: "failed", jobId, error: "저장된 파일을 찾을 수 없습니다." });
-      if (target) rememberTarget(file);
+      if (target) rememberTarget(file, { temp: !!priv });
       send({ ev: "done", jobId, path: file, size: fs.statSync(file).size });
     },
     (e) => {
@@ -486,133 +445,207 @@ function download(req) {
       send({ ev: "failed", jobId, error: String(e?.message ?? e) });
     },
   );
-  return { outDir };
+  return { outDir, base };
+}
+
+
+// ---------- yt-dlp 라이브 녹화 (recorder.mjs) ----------
+// 녹화는 브라우저와 따로 도는 녹화기 프로세스가 맡는다: 브라우저를 닫아 이 컴패니언이 끝나도 녹화는 계속된다.
+// 이 컴패니언은 녹화기의 상태 파일을 읽어 확장에 진행·완료를 알린다. 브라우저를 다시 켜면 recAttach로 다시 이어 본다.
+const REC_DIR = path.join(STORE_DIR, "rec");
+const recs = new Map(); // jobId → {id, target, priv}
+const recId = (jobId) => String(jobId || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 60);
+const recFile = (id, ext) => path.join(REC_DIR, `${id}.${ext}`);
+let recTimer;
+
+/**
+ * 녹화기를 브라우저와 상관없는 프로세스로 띄운다.
+ * 브라우저는 자기가 띄운 컴패니언과 그 자식 프로세스를 함께 끝낼 수 있으므로, Windows 관리 서비스(WMI)에 실행을 맡겨
+ * 브라우저의 프로세스 묶음 밖에서 돌게 한다. 안 되면 일반 분리 실행으로 띄운다.
+ */
+function launchDetached(exe, args) {
+  const q = (a) => `"${String(a).replace(/"/g, "")}"`;
+  const cmdline = [exe, ...args].map(q).join(" ");
+  const ps =
+    "$s=([wmiclass]'Win32_ProcessStartup').CreateInstance();$s.ShowWindow=0;" +
+    "$r=([wmiclass]'Win32_Process').Create($env:VK_CMD,$null,$s);if($r.ReturnValue -ne 0){exit 1}";
+  return new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { env: { ...process.env, VK_CMD: cmdline }, windowsHide: true, timeout: 20000 }, (err) => {
+      if (!err) return resolve("wmi");
+      spawn(exe, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      resolve("detached");
+    });
+  });
+}
+
+async function recStart(req) {
+  const { jobId, url, height, audioOnly, container = "mp4", subfolder = "VidKeep", filename, target, unique, private: priv, auto } = req;
+  checkPage(url, auto);
+  if (!tools.ytdlp) throw new Error("yt-dlp를 찾을 수 없습니다. 설치.cmd에서 yt-dlp를 설치하세요.");
+  const id = recId(jobId);
+  if (!id || recs.has(jobId) || fs.existsSync(recFile(id, "job.json"))) throw new Error("이미 진행 중인 녹화입니다.");
+  const kind = target ? chosenTarget(target) : undefined;
+  if (target && !kind) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+  const uniq = !!unique || kind === "folder";
+  const outDir = target ? path.dirname(path.resolve(target)) : path.join(downloadsDir(), safeSub(subfolder));
+  ensureDir(outDir);
+  let base = target ? safeName(path.basename(target, path.extname(target))) : safeName(filename);
+  if (!target || uniq) base = freeBase(outDir, base);
+  ensureDir(REC_DIR);
+  const job = {
+    id,
+    url,
+    auto: !okPage(url) && !TEST_GENERIC,
+    height,
+    audioOnly: !!audioOnly,
+    container: container === "mkv" ? "mkv" : "mp4",
+    outDir,
+    base,
+    overwrite: !!(target && !uniq),
+    ytdlp: tools.ytdlp,
+    ffmpeg: tools.ffmpeg,
+    path: childEnv.PATH ?? process.env.PATH,
+    target: !!target,
+    priv: !!priv,
+  };
+  fs.writeFileSync(recFile(id, "job.json"), JSON.stringify(job));
+  const how = await launchDetached(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), "recorder.mjs"), recFile(id, "job.json")]);
+  if (!priv) log("recStart", jobId, url, { height, how, target: !!target });
+  recs.set(jobId, { id, target: !!target, priv: !!priv });
+  watchRecs();
+  return { base, how };
+}
+
+function recSignal(jobId, what) {
+  const id = recId(jobId);
+  if (!fs.existsSync(recFile(id, "job.json"))) throw new Error("녹화를 찾을 수 없습니다.");
+  fs.writeFileSync(recFile(id, what), "");
+  return true;
+}
+
+/** 브라우저를 다시 켠 뒤: 아직 녹화 중이거나 그사이 끝난 녹화를 다시 이어 본다 */
+function recAttach(jobId) {
+  const id = recId(jobId);
+  if (!fs.existsSync(recFile(id, "job.json"))) throw new Error("녹화를 찾을 수 없습니다.");
+  const st = readStatus(id);
+  let job = {};
+  try {
+    job = JSON.parse(fs.readFileSync(recFile(id, "job.json"), "utf8"));
+  } catch {}
+  recs.set(jobId, { id, target: !!job.target, priv: !!job.priv });
+  watchRecs();
+  return { state: st?.state ?? "recording" };
+}
+
+function readStatus(id) {
+  try {
+    return JSON.parse(fs.readFileSync(recFile(id, "status.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function recCleanup(id) {
+  for (const x of ["job.json", "status.json", "status.json.tmp", "stop", "cancel"]) fs.rmSync(recFile(id, x), { force: true });
+}
+
+function watchRecs() {
+  if (recTimer) return;
+  recTimer = setInterval(() => {
+    if (!recs.size) {
+      clearInterval(recTimer);
+      recTimer = undefined;
+      return;
+    }
+    for (const [jobId, r] of recs) {
+      const st = readStatus(r.id);
+      if (!st) {
+        // 녹화기가 상태를 쓰기 전. 20초가 지나도 없으면 실패로 본다
+        r.wait = (r.wait ?? 0) + 1;
+        if (r.wait > 20) {
+          recs.delete(jobId);
+          recCleanup(r.id);
+          send({ ev: "failed", jobId, error: "녹화기를 시작하지 못했습니다." });
+        }
+        continue;
+      }
+      if (st.state === "recording" || st.state === "finishing") {
+        // 녹화기가 갑자기 꺼졌으면(작업 관리자 등) 받은 .ts라도 알려 준다
+        if (st.pid && !pidAlive(st.pid) && Date.now() - (st.updatedAt ?? 0) > 5000) {
+          recs.delete(jobId);
+          recCleanup(r.id);
+          send({ ev: "failed", jobId, error: "녹화기가 멈췄습니다. 받은 부분은 저장 폴더에 .ts 파일로 남아 있습니다." });
+          continue;
+        }
+        send({ ev: "progress", jobId, bytes: st.bytes, phase: st.state === "finishing" ? 2 : 1 });
+        continue;
+      }
+      recs.delete(jobId);
+      recCleanup(r.id);
+      if (st.state === "done") {
+        if (r.target) rememberTarget(st.path, { temp: r.priv });
+        send({ ev: "done", jobId, path: st.path, size: st.bytes, warning: st.warning });
+      } else send({ ev: "failed", jobId, error: st.error || "녹화에 실패했습니다." });
+    }
+  }, 1000);
+}
+
+/**
+ * 받은 음성(M4A)을 MP3로 바꾼다 (화질 선택의 "음성만 · MP3", 브라우저가 받은 HLS/DASH 음성).
+ * 다운로드 폴더나 저장 창에서 고른 위치의 음성 파일만 바꾸고, 다 바꾸면 원래 파일은 지운다.
+ */
+async function toMp3({ path: p, private: priv }) {
+  const src = path.resolve(String(p || ""));
+  if (!path.isAbsolute(String(p || "")) || !allowedPlace(src) || !/\.(m4a|aac|mp4)$/i.test(src) || !fs.existsSync(src) || !fs.statSync(src).isFile())
+    throw new Error("MP3로 바꿀 음성 파일을 찾을 수 없습니다.");
+  if (!tools.ffmpeg) throw new Error("ffmpeg가 없어 MP3로 바꿀 수 없습니다. 설치.cmd에서 ffmpeg를 설치하세요.");
+  const dir = path.dirname(src);
+  const stem = path.basename(src, path.extname(src));
+  let out = path.join(dir, `${stem}.mp3`);
+  for (let n = 2; fs.existsSync(out); n++) out = path.join(dir, `${stem} (${n}).mp3`);
+  const r = await runQuiet(tools.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i", src, "-vn", "-map_metadata", "0", "-c:a", "libmp3lame", "-q:a", "2", out], 30 * 60_000);
+  if (r.code !== 0 || !fs.existsSync(out)) {
+    fs.rmSync(out, { force: true });
+    const last = String(r.out || "").trim().split("\n").pop()?.trim();
+    throw new Error(`MP3 변환에 실패했습니다: ${last || r.code}`);
+  }
+  if (isRememberedTarget(src)) rememberTarget(out, { temp: !!priv });
+  fs.rmSync(src, { force: true });
+  if (!priv) log("toMp3", "ok");
+  return { path: out, size: fs.statSync(out).size };
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 이어받기 이름 확인: 이 작업이 만들 수 있는 이름이면 그 이름, 아니면 undefined (새 이름으로 처음부터) */
+function resumeName(base, wanted, numbered) {
+  const w = safeName(String(wanted || ""));
+  if (w === base) return w;
+  if (numbered && new RegExp(`^${escapeRe(base)} \\(\\d+\\)$`).test(w)) return w;
+  return undefined;
+}
+
+/** 브라우저를 다시 켜서 멈춘 유튜브 작업을 목록에서 지울 때, 받다 만 조각 파일(.part 등)을 지운다 */
+function discardPartial({ base, target, subfolder = "VidKeep" }) {
+  let dir;
+  if (target) {
+    if (!chosenTarget(target)) throw new Error("저장 창에서 고른 위치가 아닙니다.");
+    dir = path.dirname(path.resolve(String(target)));
+  } else dir = path.join(downloadsDir(), safeSub(subfolder));
+  const b = safeName(String(base || ""));
+  if (!b) throw new Error("이름이 없습니다.");
+  cleanupPartial(dir, b);
+  return true;
 }
 
 // ---------- AI(MCP) 연결 ----------
-// 확장 설정에서 "AI 연결 허용"을 켜면, MCP 서버(mcp.mjs)가 붙을 수 있는 로컬 통로(named pipe)를 연다.
-// 통로로 들어온 요청은 토큰을 확인한 뒤 확장 프로그램에 {ev:"mcp"} 이벤트로 넘기고, 확장의 mcpReply로 답한다.
-// 프로토콜(통로): 한 줄에 JSON 하나. 첫 줄 {auth: 토큰} → {ok:true, browser} / 이후 {id, op, args} → {id, ok, result|error}
-const mcp = { on: false, server: undefined, browser: undefined, error: undefined, retry: undefined, clients: new Set(), pending: new Map(), seq: 1 };
-
-function mcpToken() {
-  try {
-    const t = fs.readFileSync(MCP_TOKEN_FILE, "utf8").trim();
-    if (t.length >= 32) return t;
-  } catch {}
-  ensureDir(STORE_DIR);
-  const t = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(MCP_TOKEN_FILE, t);
-  return t;
-}
-
-function mcpStatus() {
-  return { on: mcp.on, listening: !!mcp.server?.listening, pipe: mcpPipeName(), error: mcp.error, script: path.join(path.dirname(fileURLToPath(import.meta.url)), "mcp.mjs") };
-}
-
-function mcpEnable({ on, browser }) {
-  mcp.browser = browser;
-  if (on && !mcp.on) {
-    mcp.on = true;
-    mcpListen();
-  } else if (!on && mcp.on) {
-    mcpStop();
-  }
-  return mcpStatus();
-}
-
-function mcpListen() {
-  clearTimeout(mcp.retry);
-  if (!mcp.on || mcp.server) return;
-  const token = mcpToken();
-  const server = net.createServer((sock) => mcpClient(sock, token));
-  server.on("error", (e) => {
-    mcp.server = undefined;
-    // 다른 브라우저의 컴패니언이 이미 통로를 열었으면 잠시 뒤 다시 시도한다 (그쪽이 닫히면 이어받음)
-    mcp.error = e.code === "EADDRINUSE" ? "다른 브라우저의 VidKeep이 AI 연결을 쓰고 있습니다." : String(e.message || e);
-    log("mcp listen error", e.code || "", String(e.message || e));
-    if (mcp.on) mcp.retry = setTimeout(mcpListen, 5000);
-  });
-  server.listen(mcpPipeName(), () => {
-    mcp.error = undefined;
-    log("mcp listening", mcpPipeName());
-  });
-  mcp.server = server;
-}
-
-function mcpStop() {
-  mcp.on = false;
-  clearTimeout(mcp.retry);
-  for (const c of mcp.clients) c.destroy();
-  mcp.clients.clear();
-  for (const [, w] of mcp.pending) w.reply({ ok: false, error: "AI 연결이 꺼졌습니다." });
-  mcp.pending.clear();
-  try {
-    mcp.server?.close();
-  } catch {}
-  mcp.server = undefined;
-}
-
-function mcpClient(sock, token) {
-  let authed = false;
-  let buf = "";
-  mcp.clients.add(sock);
-  sock.setEncoding("utf8");
-  const write = (o) => {
-    try {
-      sock.write(JSON.stringify(o) + "\n");
-    } catch {}
-  };
-  sock.on("data", (d) => {
-    buf += d;
-    if (buf.length > 1_000_000) return sock.destroy();
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      let m;
-      try {
-        m = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (!authed) {
-        const ok = typeof m.auth === "string" && m.auth.length === token.length && crypto.timingSafeEqual(Buffer.from(m.auth), Buffer.from(token));
-        if (!ok) {
-          write({ ok: false, error: "토큰이 맞지 않습니다." });
-          return sock.destroy();
-        }
-        authed = true;
-        write({ ok: true, browser: mcp.browser, companion: VERSION });
-        continue;
-      }
-      if (m.id == null || typeof m.op !== "string") continue;
-      // 확장 프로그램에 넘기고 답을 기다린다
-      const rid = mcp.seq++;
-      const timer = setTimeout(() => {
-        mcp.pending.delete(rid);
-        write({ id: m.id, ok: false, error: "브라우저 확장이 응답하지 않습니다." });
-      }, 60_000);
-      mcp.pending.set(rid, {
-        reply: (r) => {
-          clearTimeout(timer);
-          write({ id: m.id, ...r });
-        },
-      });
-      send({ ev: "mcp", rid, op: m.op, args: m.args ?? {} });
-    }
-  });
-  sock.on("close", () => mcp.clients.delete(sock));
-  sock.on("error", () => mcp.clients.delete(sock));
-}
-
-function mcpReply({ rid, ok, result, error }) {
-  const w = mcp.pending.get(rid);
-  if (!w) return false;
-  mcp.pending.delete(rid);
-  w.reply(ok ? { ok: true, result } : { ok: false, error: String(error || "오류") });
-  return true;
-}
+const mcpPipe = createMcpPipe({ send, log, version: VERSION });
 
 log("start", VERSION, tools);
 // 받는 중이거나 저장 창을 띄운 동안에는 yt-dlp를 바꾸지 않는다

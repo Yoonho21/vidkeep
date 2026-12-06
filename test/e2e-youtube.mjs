@@ -7,8 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkRegisteredCompanion } from "./companion-check.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+checkRegisteredCompanion();
 const ext = path.join(root, "dist-personal", "chrome");
 const url = process.argv[2] || "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 const shots = path.join(root, "test", "screenshots");
@@ -23,7 +25,7 @@ const ctx = await chromium.launchPersistentContext(userDir, {
 });
 try {
   let [sw] = ctx.serviceWorkers();
-  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15000 });
+  if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 60000 });
   const extId = new URL(sw.url()).host;
   console.log("확장 ID", extId);
   const ui = await ctx.newPage();
@@ -46,7 +48,7 @@ try {
   await pop.setViewportSize({ width: 420, height: 520 });
   await pop.goto(`chrome-extension://${extId}/ui/popup.html?tab=${tabId}`);
   await sleep(800);
-  await pop.screenshot({ path: path.join(shots, "youtube-card.png") });
+  await pop.screenshot({ path: path.join(shots, /youtube.com|youtu.be/.test(url) ? "youtube-card.png" : "ytdlp-site-card.png") });
   if (m && !m.blockedReason && m.variants.length) {
     const v = m.variants.filter((x) => !x.audioOnly).sort((a, b) => a.height - b.height)[0];
     const r = await send({ type: "ui.download", tabId, mediaId: m.id, variantId: v.id });
@@ -60,7 +62,7 @@ try {
     console.log("작업:", j.state, j.filename, j.error ?? "", j.localPath ?? "");
     await pop.reload();
     await sleep(800);
-    await pop.screenshot({ path: path.join(shots, "youtube-done.png") });
+    await pop.screenshot({ path: path.join(shots, /youtube.com|youtu.be/.test(url) ? "youtube-done.png" : "ytdlp-site-done.png") });
     if (j.localPath && fs.existsSync(j.localPath)) {
       console.log(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:format=duration", "-of", "compact", j.localPath]).toString());
     }

@@ -13,7 +13,9 @@ let creating: Promise<void> | undefined;
 export function onEngineEvent(l: Listener) {
   listener = l;
   if (!(__BROWSER__ === "firefox")) {
-    chrome.runtime.onMessage.addListener((msg: any) => {
+    chrome.runtime.onMessage.addListener((msg: any, sender) => {
+      // 엔진 결과는 확장 자체 문서(offscreen)에서만 받는다. 콘텐츠 스크립트(웹 페이지)가 보낸 것은 무시
+      if (sender.tab || !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
       if (msg?.target === "bg" && msg.engine) listener(msg.engine as EngineEvent);
     });
   }

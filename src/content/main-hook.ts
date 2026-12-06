@@ -30,6 +30,49 @@
   };
   const skipUrl = (u: string) => /\.(m3u8|mpd)(\?|$)/i.test(u); // 네트워크 감지가 이미 처리
 
+  // 네이버 영상 플레이어(치지직 클립 등): 재생 정보(DASH)를 JSON 안에 넣어 보내고 목록 파일을 따로 받지 않는다.
+  // JSON에서 화질별 MP4 주소와, 재생 중인지 알아볼 조각 주소 앞부분(key)을 뽑아 넘긴다.
+  // 어느 것이 실제로 재생되는지는 격리된 스크립트가 페이지가 받은 조각 주소로 확인한다.
+  const checkJson = (text: string) => {
+    if (text.length > 8_000_000 || !/"MPD"\s*:/.test(text) || !/\.mp4/.test(text)) return;
+    let root: any;
+    try {
+      root = JSON.parse(text);
+    } catch {
+      return;
+    }
+    const first = (v: any) => (Array.isArray(v) ? v[0] : v);
+    const found: { title?: string; mp4s: { url: string; height?: number }[]; keys: string[] }[] = [];
+    const walk = (o: any, title: string | undefined, depth: number) => {
+      if (!o || typeof o !== "object" || depth > 12 || found.length >= 40) return;
+      if (typeof o.title === "string" && o.title) title = o.title;
+      const mpd = first(o.MPD);
+      if (mpd && typeof mpd === "object" && mpd.Period) {
+        const mp4s: { url: string; height?: number }[] = [];
+        const keys: string[] = [];
+        for (const per of [].concat(mpd.Period || []) as any[])
+          for (const as of [].concat(per?.AdaptationSet || []) as any[]) {
+            const asBase = first(as?.BaseURL);
+            for (const r of [].concat(as?.Representation || []) as any[]) {
+              const base = String(first(r?.BaseURL) ?? asBase ?? "");
+              if (!/^https?:/i.test(base)) continue;
+              const label = [].concat(r?.["nvod:Label"] || []).find((l: any) => l?.["@kind"] === "resolution")?.["#text"];
+              const height = Number(r?.["@height"] ?? label) || undefined;
+              if (/\.mp4(\?|$)/i.test(base)) {
+                mp4s.push({ url: base, height });
+                keys.push(base.split("?")[0]);
+              } else if (r?.["@id"]) keys.push(base.split("?")[0] + r["@id"]);
+            }
+          }
+        if (mp4s.length) found.push({ title, mp4s, keys });
+        return;
+      }
+      for (const k in o) if (o[k] && typeof o[k] === "object") walk(o[k], title, depth + 1);
+    };
+    walk(root, undefined, 0);
+    if (found.length) send({ type: "nvod", items: found });
+  };
+
   // fetch
   const origFetch = w.fetch;
   if (typeof origFetch === "function") {
@@ -38,10 +81,11 @@
       p.then((res) => {
         try {
           if (!res.ok || skipUrl(res.url) || !maybeManifest(res.headers.get("content-type"), res.headers.get("content-length"))) return;
+          const json = /json/i.test(res.headers.get("content-type") || "");
           res
             .clone()
             .text()
-            .then((t) => check(res.url, t.slice(0, 4096)))
+            .then((t) => (json ? checkJson(t) : check(res.url, t.slice(0, 4096))))
             .catch(() => {});
         } catch {
           /* 무시 */
@@ -63,7 +107,10 @@
             if (this.status < 200 || this.status > 299 || skipUrl(url)) return;
             if (!maybeManifest(this.getResponseHeader("content-type"), this.getResponseHeader("content-length"))) return;
             const rt = this.responseType;
-            if (rt === "" || rt === "text") check(url, String(this.responseText).slice(0, 4096));
+            const json = /json/i.test(this.getResponseHeader("content-type") || "");
+            if (json && (rt === "" || rt === "text")) checkJson(String(this.responseText));
+            else if (json && rt === "json" && this.response) checkJson(JSON.stringify(this.response));
+            else if (rt === "" || rt === "text") check(url, String(this.responseText).slice(0, 4096));
             else if (rt === "arraybuffer" && this.response) check(url, new TextDecoder().decode(new Uint8Array(this.response, 0, Math.min(4096, this.response.byteLength))));
           } catch {
             /* 무시 */

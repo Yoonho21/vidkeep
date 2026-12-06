@@ -8,7 +8,11 @@ export interface SinkFile {
   write(data: Uint8Array, at?: number): void;
   /** 크기를 줄인다 (다시 받기 전에 비울 때) */
   truncate(size: number): void;
+  /** 지금까지 쓴 내용을 디스크에 확실히 쓴다 (이어받기 기록을 남기기 전에) */
+  flush(): void;
   close(): Promise<void>;
+  /** 위치에서 읽기 (OPFS 파일만. 복구할 때 파일 구조를 살핀다) */
+  readAt?(at: number, len: number): Uint8Array;
   /** 닫은 뒤 읽기용 Blob */
   blob(): Promise<Blob>;
   remove(): Promise<void>;
@@ -47,6 +51,14 @@ class OpfsFile implements SinkFile {
     this.h.truncate(size);
     this.size = Math.min(this.size, size);
   }
+  flush() {
+    this.h.flush();
+  }
+  readAt(at: number, len: number) {
+    const b = new Uint8Array(Math.max(0, Math.min(len, this.size - at)));
+    const n = this.h.read(b, { at });
+    return b.subarray(0, n);
+  }
   async close() {
     if (this.closed) return;
     this.closed = true;
@@ -77,6 +89,7 @@ class MemoryFile implements SinkFile {
     this.chunks = this.chunks.filter((c) => c.at < size).map((c) => (c.at + c.data.length > size ? { at: c.at, data: c.data.subarray(0, size - c.at) } : c));
     this.size = Math.min(this.size, size);
   }
+  flush() {}
   async close() {}
   async blob() {
     // 순차 쓰기만 있으면 그대로 이어 붙이고, 위치 쓰기가 있으면 한 버퍼로 합친다
@@ -91,14 +104,17 @@ class MemoryFile implements SinkFile {
   }
 }
 
-export async function createSink(name: string): Promise<SinkFile> {
+/** keep: 이미 있는 파일을 비우지 않고 이어 쓴다 (이어받기) */
+export async function createSink(name: string, opts: { keep?: boolean } = {}): Promise<SinkFile> {
   const dir = await root();
   if (dir) {
     try {
       const fh = await dir.getFileHandle(name, { create: true });
       const h = await fh.createSyncAccessHandle();
-      h.truncate(0);
-      return new OpfsFile(name, dir, fh, h);
+      if (!opts.keep) h.truncate(0);
+      const f = new OpfsFile(name, dir, fh, h);
+      f.size = opts.keep ? h.getSize() : 0;
+      return f;
     } catch {
       /* 메모리로 대체 */
     }

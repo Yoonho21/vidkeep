@@ -4,7 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const STORE_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "VidKeep");
+/** 시험용: 지정한 절대 경로를 쓴다 (실제 기록·다운로드 폴더를 건드리지 않게) */
+const testDirEnv = (name) => (process.env[name] && path.isAbsolute(process.env[name]) ? path.resolve(process.env[name]) : undefined);
+
+export const STORE_DIR = testDirEnv("VIDKEEP_STORE_DIR") ?? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "VidKeep");
 
 // ---------- 도구 찾기 ----------
 export function findExe(name) {
@@ -48,6 +51,8 @@ export function ytdlpVersion() {
 }
 
 export function downloadsDir() {
+  const forced = testDirEnv("VIDKEEP_DOWNLOADS_DIR");
+  if (forced) return forced;
   try {
     const out = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "/v", "{374DE290-123F-4565-9164-39C4925E467B}"], { encoding: "utf8" });
     const m = out.match(/REG_SZ\s+(.+)\s*$/m);
@@ -109,10 +114,15 @@ export function redactUrls(s) {
   return String(s).replace(/(https?:\/\/[^\s?#"']+)[?#][^\s"']*/gi, "$1?…");
 }
 
-/** 기본 앱으로 열어도 되는 형식: VidKeep이 만드는 영상·음성뿐 */
-const OPENABLE = new Set([".mp4", ".m4v", ".mkv", ".webm", ".mov", ".ts", ".m4a", ".mp3", ".aac", ".opus", ".ogg", ".flac", ".wav"]);
+/** VidKeep이 만들거나 옮기는 영상·음성 형식 (확장 프로그램의 MEDIA_EXTS와 같게 유지) */
+export const MEDIA_EXTS = new Set(["mp4", "m4v", "webm", "mkv", "mov", "flv", "m4a", "mp3", "ogg", "oga", "ogv", "opus", "wav", "flac", "3gp", "avi", "aac", "ts", "mts", "m2ts"]);
+/** 확장자(점 없이)가 영상·음성 형식인가 */
+export function isMediaExt(ext) {
+  return MEDIA_EXTS.has(String(ext || "").replace(/^\./, "").toLowerCase());
+}
+/** 기본 앱으로 열거나 저장해도 되는 파일인가: 영상·음성 형식만 (실행 파일·스크립트는 거부) */
 export function isOpenableMedia(p) {
-  return OPENABLE.has(path.extname(String(p)).toLowerCase());
+  return isMediaExt(path.extname(String(p)));
 }
 
 /**
@@ -148,7 +158,9 @@ export function checkOutFolder(folder) {
 // ---------- yt-dlp 실행 ----------
 export function runYtdlp(args, { onLine, detached = false } = {}) {
   if (!tools.ytdlp) throw new Error("yt-dlp를 찾을 수 없습니다. 'winget install yt-dlp.yt-dlp'로 설치하세요.");
-  const proc = spawn(tools.ytdlp, ["--encoding", "utf-8", ...args], { env: childEnv, windowsHide: true, detached });
+  // --ignore-config: 저장 폴더(-P)나 현재 폴더에 놓인 yt-dlp.conf를 읽지 않는다.
+  // 그 파일에 --exec 같은 옵션이 있으면 받는 순간 다른 프로그램이 실행될 수 있기 때문 (VidKeep은 필요한 옵션을 모두 직접 준다)
+  const proc = spawn(tools.ytdlp, ["--ignore-config", "--encoding", "utf-8", ...args], { env: childEnv, windowsHide: true, detached });
   let out = "";
   let err = "";
   let partial = "";
@@ -187,7 +199,7 @@ export function killTree(pid) {
  * 받기 인자. outDir 폴더에 base.<확장자>로 저장한다.
  * height: 이 해상도 이하에서 가장 큰 것, audioOnly: 음성만(M4A 우선), container: mp4|mkv
  */
-export function downloadArgs({ outDir, base, template, height, audioOnly, container = "mp4", overwrite = false, playlist = false, cookiesFromBrowser }) {
+export function downloadArgs({ outDir, base, template, height, audioOnly, audioFormat, container = "mp4", overwrite = false, playlist = false, cookiesFromBrowser }) {
   // template: yt-dlp 이름 템플릿(예: "%(title)s"). 없으면 base를 글자 그대로 쓴다
   const name = template ?? base.replace(/%/g, "%%");
   const args = [
@@ -216,7 +228,9 @@ export function downloadArgs({ outDir, base, template, height, audioOnly, contai
   if (template) args.push("--trim-filenames", "180");
   if (tools.ffmpeg) args.push("--ffmpeg-location", path.dirname(tools.ffmpeg));
   if (cookiesFromBrowser) args.push("--cookies-from-browser", String(cookiesFromBrowser));
-  if (audioOnly) args.push("-f", "ba[ext=m4a]/ba/b");
+  // 음성만 · MP3: 가장 좋은 음성을 받아 ffmpeg로 MP3(VBR 약 190kbps)로 바꾼다
+  if (audioOnly && audioFormat === "mp3") args.push("-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "2");
+  else if (audioOnly) args.push("-f", "ba[ext=m4a]/ba/b");
   else {
     const h = Number(height) > 0 ? Math.round(Number(height)) : 0;
     args.push("-f", "bv*+ba/b");
@@ -254,7 +268,8 @@ export function progressTracker() {
 export function cleanupPartial(dir, base) {
   try {
     for (const f of fs.readdirSync(dir)) {
-      if (!f.startsWith(base)) continue;
+      // "이름." 으로 시작하는 것만 (이름이 겹치는 "이름 (2)" 작업의 조각은 건드리지 않음)
+      if (!f.toLowerCase().startsWith(`${base}.`.toLowerCase())) continue;
       if (/\.(part|ytdl)$/i.test(f) || /\.part-Frag\d+/i.test(f) || /\.f\d+\.\w+(\.part)?$/i.test(f)) fs.rmSync(path.join(dir, f), { force: true });
     }
   } catch {}

@@ -8,8 +8,10 @@ const host = new EngineHost((e: EngineEvent) => {
   });
 });
 
-chrome.runtime.onMessage.addListener((msg: { target?: string; command?: EngineCommand }, _s, reply) => {
+chrome.runtime.onMessage.addListener((msg: { target?: string; command?: EngineCommand }, sender, reply) => {
   if (msg?.target !== "engine" || !msg.command) return;
+  // 명령은 백그라운드(서비스 워커)에서만 받는다
+  if (sender.tab || !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
   host.handle(msg.command).then(reply, (e) => reply({ error: String(e) }));
   return true;
 });
