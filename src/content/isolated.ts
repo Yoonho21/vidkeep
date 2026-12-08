@@ -97,7 +97,7 @@ function scanMedia() {
     const candidates = el instanceof HTMLMediaElement ? [el.currentSrc, el.getAttribute("src")] : [el.getAttribute("src")];
     for (const c of candidates) {
       const u = absolute(c);
-      if (!u || !/^https?:/i.test(u) || seen.has(u)) continue;
+      if (!u || !/^https?:/i.test(u) || seen.has(u) || JUNK_MEDIA.test(u)) continue;
       seen.add(u);
       const media = el instanceof HTMLMediaElement ? el : el.parentElement;
       items.push({
@@ -112,6 +112,9 @@ function scanMedia() {
     send({ type: "page.media", items, title: isTop ? m.title : "", thumbnail: m.thumbnail, pageUrl: location.href });
   }
 }
+
+// Suno가 미리 넣어 두는 무음 파일·접근 막힘 표시용 파일은 곡이 아니다
+const JUNK_MEDIA = /^https:\/\/(?:cdn-o\.suno\.com\/sil-\d+\.mp3|studio-api[^/]*\.suno\.com\/api\/forbidden\.webm)/i;
 
 let scanTimer: any;
 function scheduleScan(delay = 800) {

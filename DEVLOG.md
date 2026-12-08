@@ -68,6 +68,17 @@ yt-dlp 녹화기는 시도 단위 루프다. 시도마다 새 `.ts`(이름.ts, �
 
 ---
 
+## 2026-12-08 — Suno 음성 감지 검토
+
+### 한 일
+- 사용자 요청: Suno 라이브러리 목록의 곡을 VidKeep이 인식하게.
+- 조사 결과 Suno는 곡을 `…cloudfront.net/1/clip/<id>.m4a`에서 받아 페이지 안에서 풀어 blob으로 재생한다. 이 파일은 MP4 머리(ftyp/moov)가 없는 암호화 데이터라 그대로 받으면 열리지 않는다. `cdn1.suno.ai/<id>.mp3`는 403. 정식 다운로드(곡 메뉴 → 다운로드: M4A/MP3/WAV)는 Free 플랜 횟수 제한이 있다.
+- 곡 목록 수집·MP3 변환 항목을 만들었다가 위 이유로 되돌렸다. 보호를 풀어 받는 기능은 만들지 않는다.
+- 대신: 재생 때 잡히는 Suno 재생용 음성은 `blockedReason`으로 "받을 수 없음 + Suno 다운로드 메뉴 안내"를 보여 준다(`detector.ts`). Suno의 무음 파일(`sil-*.mp3`)·`forbidden.webm`은 DOM 감지에서 뺀다(`isolated.ts`).
+- 시험: `test/e2e-suno.mjs`(실사이트, 인터넷 필요) 통과, `npm test` 통과. `release/vidkeep-chrome`(Brave 설치본)에 개인용 빌드 복사.
+
+---
+
 ## 현재 상태 요약
 
 | 항목 | 상태 |

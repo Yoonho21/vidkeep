@@ -223,6 +223,7 @@ function addProgressive(tabId: number, url: string, opts: { mime?: string; size?
     headers: opts.headers.length ? opts.headers : prev?.headers ?? [],
     detectedAt: Date.now(),
     source: prev?.source ?? opts.source,
+    blockedReason: SUNO_CLIP.test(clean.pathname) && isSunoPage(opts.pageUrl ?? state.meta.get(tabId)?.pageUrl) ? SUNO_BLOCKED : undefined,
   });
 }
 
@@ -252,6 +253,16 @@ function addNaverVod(tabId: number, title: string | undefined, mp4s: { url: stri
     detectedAt: Date.now(),
     source: "sniff",
   });
+}
+
+/**
+ * Suno 재생용 음성(…/clip/<곡 id>.m4a)은 암호화되어 있어 받아도 열리지 않는다. 페이지가 풀어서 blob으로 재생한다.
+ * 정식 다운로드는 Suno의 "더 많은 옵션 → 다운로드"(플랜별 횟수 제한)로만 받게 하고, 보호를 풀지 않는다.
+ */
+const SUNO_CLIP = /\/clip\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.m4a$/i;
+const SUNO_BLOCKED = "Suno는 재생용 음성을 암호화해 보내므로 받을 수 없습니다. Suno의 곡 메뉴(더 많은 옵션 → 다운로드)를 이용하세요.";
+function isSunoPage(url?: string) {
+  return /(^|\.)suno\.com$/i.test(safeUrl(url)?.hostname ?? "");
 }
 
 function hasManifest(tabId: number) {
