@@ -2,6 +2,10 @@
 import { api } from "../shared/util";
 
 export const COMPANION_NAME = "com.vidkeep.ytdlp";
+/** 사람이 기다리거나 오래 걸리는 컴패니언 명령(저장 창, MP3 변환)의 제한 시간 */
+export const COMPANION_LONG_TIMEOUT_MS = 30 * 60_000;
+/** 보통 컴패니언 명령의 제한 시간 */
+const COMPANION_TIMEOUT_MS = 120_000;
 export const COMPANION_MISSING = "컴패니언이 설치되어 있지 않습니다. VidKeep 압축 파일의 설치.cmd를 실행한 뒤 브라우저를 완전히 껐다 켜세요.";
 
 /** 컴패니언(host.mjs)이 먼저 보내는 이벤트. disconnected는 연결이 끊겼을 때 이 모듈이 만든다 */
@@ -52,7 +56,7 @@ function connect() {
   return p;
 }
 
-export function companionCall<T = any>(cmd: string, extra: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> {
+export function companionCall<T = any>(cmd: string, extra: Record<string, unknown> = {}, timeoutMs = COMPANION_TIMEOUT_MS): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let p: any;
     try {

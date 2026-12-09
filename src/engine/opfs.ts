@@ -126,12 +126,3 @@ export async function removeOpfs(name: string) {
   const dir = await root();
   await dir?.removeEntry(name).catch(() => {});
 }
-
-/** 이전 실행에서 남은 임시 파일 정리 */
-export async function cleanupOpfs(keep: Set<string> = new Set()) {
-  const dir = await root();
-  if (!dir) return;
-  for await (const [name] of (dir as any).entries()) {
-    if (name.startsWith("vk-") && !keep.has(name)) await dir.removeEntry(name).catch(() => {});
-  }
-}

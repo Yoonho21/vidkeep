@@ -21,7 +21,7 @@ export function onEngineEvent(l: Listener) {
   }
 }
 
-export async function ensureOffscreen() {
+async function ensureOffscreen() {
   const url = chrome.runtime.getURL("offscreen/offscreen.html");
   const ctx = await (chrome.runtime as any).getContexts?.({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url] });
   if (ctx?.length) return;
@@ -40,21 +40,34 @@ export async function ensureOffscreen() {
   await creating;
 }
 
+/** offscreen 문서가 준비될 때까지 다시 보내는 횟수와 간격 (모두 합쳐 약 3초) */
+const OFFSCREEN_RETRIES = 20;
+const OFFSCREEN_RETRY_MS = 150;
+
+/**
+ * Chrome offscreen 문서에 메시지를 보내고 응답을 받는다. 문서를 막 만들어 아직 듣지 않으면 잠시 뒤 다시 보낸다.
+ * 응답이 undefined가 아니면 그대로 돌려준다 (해석은 부르는 쪽이 한다).
+ */
+export async function offscreenCall(message: object, what: string): Promise<any> {
+  await ensureOffscreen();
+  for (let i = 0; i < OFFSCREEN_RETRIES; i++) {
+    try {
+      const r = await chrome.runtime.sendMessage(message);
+      if (r !== undefined) return r;
+    } catch {
+      /* offscreen 문서가 아직 준비 중 */
+    }
+    await new Promise((r) => setTimeout(r, OFFSCREEN_RETRY_MS));
+  }
+  throw new Error(`${what}(offscreen 문서)에 연결할 수 없습니다.`);
+}
+
 export async function engine(command: EngineCommand): Promise<any> {
   if (__BROWSER__ === "firefox") {
     ffHost ??= new EngineHost((e) => listener(e));
     return ffHost.handle(command);
   } else {
-    await ensureOffscreen();
-    for (let i = 0; i < 20; i++) {
-      try {
-        const r = await chrome.runtime.sendMessage({ target: "engine", command });
-        if (r !== undefined) return r;
-      } catch {
-        /* offscreen 문서가 아직 준비 중 */
-      }
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    throw new Error("다운로드 엔진(offscreen 문서)에 연결할 수 없습니다.");
+    // else 안에 두어야 Firefox 빌드에서 offscreen 코드가 통째로 빠진다
+    return offscreenCall({ target: "engine", command }, "다운로드 엔진");
   }
 }

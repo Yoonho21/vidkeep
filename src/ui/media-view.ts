@@ -5,6 +5,9 @@ import { choicesOf } from "../shared/choices";
 import { ui } from "./ctx";
 import { call, el, KIND_LABEL, thumb, toast, urlName } from "./dom";
 
+/** 다운로드 단추를 연달아 눌러 같은 작업이 두 번 생기지 않게 막는 시간 */
+const DOUBLE_CLICK_GUARD_MS = 800;
+
 export function queuedOf(m: DetectedMedia): { item: QueueItem; pos: number } | undefined {
   const tabId = ui.tabId;
   const q = ui.state?.queue ?? [];
@@ -73,7 +76,7 @@ export function mediaCard(m: DetectedMedia) {
       } catch (e: any) {
         toast(e.message);
       } finally {
-        setTimeout(() => (dl.disabled = false), 800);
+        setTimeout(() => (dl.disabled = false), DOUBLE_CLICK_GUARD_MS);
       }
     };
     actions.append(dl);

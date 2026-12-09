@@ -10,6 +10,10 @@ import { mediaCard } from "./media-view";
 import { queueRow, queueSummary, startQueue } from "./queue-view";
 import { aiCommand, aiCopiedMessage, fillSettings, renderAi } from "./settings-view";
 
+/** 백그라운드와 연결이 끊긴 뒤 다시 잇기까지 */
+const RECONNECT_DELAY_MS = 500;
+/** '모두 비우기'를 한 번 더 눌러 확인할 수 있는 시간 */
+const CONFIRM_WINDOW_MS = 3000;
 const isPanel = location.pathname.endsWith("panel.html");
 document.body.classList.toggle("panel", isPanel);
 
@@ -185,7 +189,7 @@ function connect() {
       render();
     }
   });
-  port.onDisconnect.addListener(() => setTimeout(connect, 500));
+  port.onDisconnect.addListener(() => setTimeout(connect, RECONNECT_DELAY_MS));
   port.postMessage({ type: "subscribe", tabId: ui.tabId });
 }
 
@@ -248,7 +252,7 @@ async function init() {
         clearArmed = undefined;
         b.textContent = "모두 비우기";
         b.classList.remove("danger");
-      }, 3000);
+      }, CONFIRM_WINDOW_MS);
       return;
     }
     clearTimeout(clearArmed);

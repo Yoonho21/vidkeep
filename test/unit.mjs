@@ -28,6 +28,7 @@ export { siteOf } from "./src/background/headers";
 export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
+export { blockedReasonFor } from "./src/background/site-rules";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -180,6 +181,14 @@ check(m.ytVideoId("https://evil.com/watch?v=jNQXAC9IVRw") === undefined && m.ytV
 
 // 확장과 컴패니언의 영상 형식 목록은 같아야 한다 (다르면 받은 파일을 열거나 옮기지 못함)
 check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 형식 목록: 확장(util.ts) = 컴패니언(lib.mjs)");
+
+// ---------- 사이트별 받을 수 없음 규칙 ----------
+{
+  const clip = new URL("https://cdn1.suno.ai/clip/0a1b2c3d-1111-2222-3333-444455556666.m4a");
+  check(!!m.blockedReasonFor(clip, "https://suno.com/song/x"), "Suno 페이지의 재생용 음성은 받을 수 없음");
+  check(m.blockedReasonFor(clip, "https://example.com/") === undefined, "다른 사이트의 같은 모양 주소는 막지 않음");
+  check(m.blockedReasonFor(new URL("https://cdn1.suno.ai/a.mp3"), "https://suno.com/") === undefined, "Suno 페이지라도 다른 파일은 막지 않음");
+}
 
 // ---------- 탭 소리 녹음: 32비트 float WAV ----------
 {

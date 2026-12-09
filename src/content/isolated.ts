@@ -116,8 +116,18 @@ function scanMedia() {
 // Suno가 미리 넣어 두는 무음 파일·접근 막힘 표시용 파일은 곡이 아니다
 const JUNK_MEDIA = /^https:\/\/(?:cdn-o\.suno\.com\/sil-\d+\.mp3|studio-api[^/]*\.suno\.com\/api\/forbidden\.webm)/i;
 
+/** 페이지 변화 뒤 미디어 검사까지 기다리는 시간(ms). 변화가 잦을수록 길게 묶는다 */
+const SCAN_DELAY = { default: 800, domReady: 200, loadstart: 300, load: 500, mutation: 1200 } as const;
+/** 재생 시작 뒤 썸네일 장면을 다시 보내기까지 */
+const META_AFTER_PLAY_MS = 1500;
+/** 페이지가 실제로 불러갔는지 다시 확인하기까지 */
+const SNIFF_RECHECK_MS = 1500;
+/** 미리 받은 다음 영상 후보 검사 주기와 최대 개수 */
+const NVOD_CHECK_INTERVAL_MS = 2000;
+const NVOD_WAITING_MAX = 60;
+
 let scanTimer: any;
-function scheduleScan(delay = 800) {
+function scheduleScan(delay: number = SCAN_DELAY.default) {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(() => {
     scanMedia();
@@ -176,9 +186,9 @@ function addNvod(items: unknown) {
     nvodWaiting.push({ title: typeof it.title === "string" ? it.title : undefined, mp4s, keys });
   }
   // 받아 둔 다음 영상(미리 받은 목록)은 재생될 때까지 기다린다. 오래된 후보는 버린다
-  if (nvodWaiting.length > 60) nvodWaiting.splice(0, nvodWaiting.length - 60);
+  if (nvodWaiting.length > NVOD_WAITING_MAX) nvodWaiting.splice(0, nvodWaiting.length - NVOD_WAITING_MAX);
   checkNvod();
-  nvodTimer ??= setInterval(checkNvod, 2000);
+  nvodTimer ??= setInterval(checkNvod, NVOD_CHECK_INTERVAL_MS);
 }
 
 window.addEventListener("message", (e) => {
@@ -192,26 +202,26 @@ window.addEventListener("message", (e) => {
     if (!url || !/^https?:/i.test(url)) return;
     const report = () => send({ type: "page.sniff", url, kind: d.kind, pageUrl: location.href });
     if (loadedByPage(url)) report();
-    else setTimeout(() => loadedByPage(url) && report(), 1500);
+    else setTimeout(() => loadedByPage(url) && report(), SNIFF_RECHECK_MS);
   }
 });
 
 // 미디어 요소가 새로 로드될 때 (loadstart는 버블링되지 않으므로 캡처 단계에서 받는다)
-document.addEventListener("loadstart", () => scheduleScan(300), true);
+document.addEventListener("loadstart", () => scheduleScan(SCAN_DELAY.loadstart), true);
 // 대표 이미지가 없거나 지난 페이지 것이면 영상이 재생된 뒤 장면으로 썸네일을 다시 보낸다
-document.addEventListener("playing", () => setTimeout(sendMeta, 1500), true);
+document.addEventListener("playing", () => setTimeout(sendMeta, META_AFTER_PLAY_MS), true);
 document.addEventListener("DOMContentLoaded", () => {
   sendMeta(); // 제목은 DOM 변화로 미뤄지는 검사와 따로 즉시 보낸다
-  scheduleScan(200);
+  scheduleScan(SCAN_DELAY.domReady);
 });
 if (document.readyState !== "loading") sendMeta();
-window.addEventListener("load", () => scheduleScan(500));
-new MutationObserver(() => scheduleScan(1200)).observe(document, { childList: true, subtree: true });
+window.addEventListener("load", () => scheduleScan(SCAN_DELAY.load));
+new MutationObserver(() => scheduleScan(SCAN_DELAY.mutation)).observe(document, { childList: true, subtree: true });
 if (isTop) {
   // SPA 제목 변경
   const titleObs = new MutationObserver(() => {
     lastMeta = "";
-    scheduleScan(500);
+    scheduleScan(SCAN_DELAY.load);
   });
   const watchTitle = () => {
     const t = document.querySelector("title");

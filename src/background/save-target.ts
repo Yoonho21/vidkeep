@@ -20,7 +20,10 @@ export async function moveToTarget(j: JobInternal) {
   }
 }
 
+/** 컴패니언에 한 번에 넘기는 크기 */
 const WRITE_CHUNK = 4 * 1024 * 1024;
+/** 조각 하나를 쓰는 데 기다리는 최대 시간 (느린 외장 디스크·네트워크 드라이브) */
+const WRITE_CHUNK_TIMEOUT_MS = 5 * 60_000;
 
 function toBase64(u8: Uint8Array): string {
   const native = (u8 as any).toBase64;
@@ -65,7 +68,7 @@ export async function writeToTarget(j: JobInternal, opfsName: string, blobUrl: s
         return "canceled";
       }
       const part = new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer());
-      await companionCall("writeChunk", { handle, data: toBase64(part) }, 5 * 60_000);
+      await companionCall("writeChunk", { handle, data: toBase64(part) }, WRITE_CHUNK_TIMEOUT_MS);
       j.bytes = Math.min(blob.size, off + part.length);
       j.percent = blob.size ? (j.bytes / blob.size) * 100 : 100;
       changed();

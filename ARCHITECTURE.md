@@ -35,7 +35,17 @@ vidkeep/
 
 | 파일 | 역할 |
 |------|------|
-| `src/background/jobs.ts` | 작업 큐(pump), 엔진·컴패니언 작업 시작, 완료·실패 처리, 녹화 복구 요청, yt-dlp 녹화 실패 시 브라우저 녹화 전환 |
+| `src/background/jobs/lifecycle.ts` | 작업 큐(pump)와 작업 상태 전이(시작·완료·실패·취소·재시도·삭제). 실행기(`JobRunner`)와 후처리기(`PostProcessor`)를 등록받아 쓰고, 구체 실행기는 모른다 |
+| `src/background/jobs/runner.ts` | `JobRunner`, `PostProcessor` 인터페이스 |
+| `src/background/jobs/engine-runner.ts` | 다운로드 엔진(HLS/DASH/단일 파일) 실행기, 엔진 이벤트 처리, 브라우저 녹화 복구 요청 |
+| `src/background/jobs/ytdlp-runner.ts` | yt-dlp 실행기(개인용): 다운로드·녹화, 재접속, 실패 시 브라우저 녹화 전환 |
+| `src/background/jobs/browser-download.ts` | 브라우저 다운로드 API로 받기·이어받기·진행 감시 |
+| `src/background/jobs/mp3.ts` | MP3 변환 후처리기(개인용) |
+| `src/background/jobs/plan.ts` | 고른 화질에서 받을 트랙(재생 목록) 정하기 |
+| `src/background/jobs/naming.ts`, `progress.ts`, `notify.ts` | 파일 이름, 속도 계산, 완료 알림 |
+| `src/background/jobs/index.ts` | 바깥에 보이는 작업 API와 `installJobs()`(실행기 등록 순서) |
+| `src/background/site-rules.ts` | 사이트별 받기 막음 규칙 표 (지금은 Suno) |
+| `src/background/engine-client.ts` | 엔진 호출. Chrome은 offscreen 문서(`offscreenCall`), Firefox는 백그라운드 페이지 안 호스트 |
 | `src/background/store.ts` | 상태 보관, 디스크 저장·복원(끝나지 않은 작업 포함) |
 | `src/background/detector.ts` | 네트워크·페이지 메시지로 영상 감지, 페이지 메타(제목·썸네일) |
 | `src/background/youtube.ts` | yt-dlp 대상 사이트 항목, 목록 밖 사이트 자동 확인(autoProbe) |
@@ -71,6 +81,95 @@ vidkeep/
 
 - 개인용 빌드에서 "저장 위치 먼저 고르기"가 켜져 있으면, 다운로드를 누를 때 컴패니언이 Windows 저장 창을 띄운다. 컴패니언은 고른 경로에만 쓴다.
 - 고른 경로는 `%LOCALAPPDATA%\VidKeep\companion.json`에 기록한다. 아직 파일이 없는 경로도 3일간 기억해, 브라우저를 다시 켠 뒤 복구·이어받기 결과를 그 위치에 쓸 수 있다.
+
+### 2.4 작업 실행 구조와 확장 방법
+
+작업 수명 관리(`lifecycle.ts`)는 `JobRunner` 인터페이스에만 의존한다. 실행기는 `installJobs()`가 등록하고, 앞에 등록한 실행기가 먼저 작업을 맡는다(`handles`). 실행기가 끝난 뒤 정리(엔진 파일 지우기, 헤더 규칙 지우기, 브라우저 다운로드 잊기)는 `onJobFinished`·`onJobRemoved` 갈고리로 각 실행기가 직접 등록한다.
+
+- 새 받기 방식(예: 다른 외부 도구): `JobRunner`를 구현하고 `installJobs()`에 등록한다. `lifecycle.ts`는 고치지 않는다.
+- 새 후처리(예: FLAC 변환): `PostProcessor`를 구현하고 `registerPostProcessor`로 등록한다.
+- 새 사이트 막음 규칙: `site-rules.ts`의 `BLOCK_RULES`에 줄을 더한다.
+
+```mermaid
+classDiagram
+  direction TB
+  class Lifecycle["jobs/lifecycle"] {
+    +enqueue(media, variant)
+    +pump()
+    +completeJob(job)
+    +fail(job, error)
+    +cancelJob(id)
+    +registerRunner(r)
+    +registerPostProcessor(p)
+    +onJobFinished(fn)
+    +onJobRemoved(fn)
+  }
+  class JobRunner {
+    <<interface>>
+    +handles(job) bool
+    +start(job, variant)
+    +cancel(job, prevState)
+    +stopLive(job)
+    +fallback(job, error) bool
+    +runsOutsideBrowser(job) bool
+  }
+  class PostProcessor {
+    <<interface>>
+    +applies(job) bool
+    +run(job)
+  }
+  class EngineRunner["engineRunner (HLS/DASH/파일)"]
+  class YtdlpRunner["ytdlpRunner (개인용)"]
+  class Mp3["mp3PostProcessor (개인용)"]
+  class BrowserDownload["browser-download"]
+  class EngineClient["engine-client"]
+  class Companion["companion (네이티브 메시징)"]
+  class Store["store (state)"]
+  Lifecycle o--> "*" JobRunner
+  Lifecycle o--> "*" PostProcessor
+  Lifecycle --> Store
+  EngineRunner ..|> JobRunner
+  YtdlpRunner ..|> JobRunner
+  Mp3 ..|> PostProcessor
+  EngineRunner --> EngineClient
+  EngineRunner --> BrowserDownload
+  YtdlpRunner --> Companion
+  Mp3 --> Companion
+```
+
+### 2.5 구성 요소 전체 그림
+
+```mermaid
+flowchart LR
+  subgraph Page["웹 페이지 (content)"]
+    MH["main-hook<br/>fetch·XHR·EME 엿보기"] --> ISO["isolated<br/>제목·썸네일·미디어 검사"]
+  end
+  subgraph BG["background (서비스 워커)"]
+    IDX["index<br/>메시지 라우터"]
+    DET["detector + site-rules"]
+    YT["youtube<br/>yt-dlp 확인"]
+    Q["queue"]
+    JOBS["jobs/*"]
+    ST["store"]
+    TA["tab-audio (개인용 Chrome)"]
+    MCP["mcp (개인용)"]
+    EC["engine-client"]
+  end
+  subgraph OFF["offscreen 문서 (Chrome)"]
+    EH["engine/host → worker<br/>조각 받기·OPFS·libav 합치기"]
+    REC["tab-audio 녹음기<br/>float32 WAV"]
+  end
+  UI["ui (팝업·옆 패널)"]
+  COMP["companion (Node, 개인용)<br/>yt-dlp·저장 창·녹화기·MCP 서버"]
+  ISO -->|runtime 메시지| IDX
+  UI <-->|port·메시지| IDX
+  IDX --> DET & YT & Q & JOBS & TA & MCP
+  Q --> JOBS
+  JOBS --> EC --> EH
+  TA --> EC --> REC
+  JOBS & YT & MCP -->|네이티브 메시징| COMP
+  DET & JOBS & Q --> ST
+```
 
 ## 3. 현재 상태
 

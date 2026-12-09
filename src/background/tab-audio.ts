@@ -3,7 +3,7 @@
 // 서비스 워커는 녹음 중에도 꺼질 수 있으므로 진행 상태를 storage.session에 둔다 (녹음기 자체는 offscreen 문서에서 계속 돈다).
 import type { TabAudioCommand, TabAudioEvent, TabAudioInfo, TabAudioResult } from "../shared/messages";
 import { api, joinPath, sanitizeFilename } from "../shared/util";
-import { ensureOffscreen } from "./engine-client";
+import { offscreenCall } from "./engine-client";
 import { state } from "./store";
 
 const KEY = "tabAudio";
@@ -32,21 +32,9 @@ function persist() {
 }
 
 async function recorder(audio: TabAudioCommand): Promise<any> {
-  await ensureOffscreen();
-  let last: unknown;
-  for (let i = 0; i < 20; i++) {
-    try {
-      const r = await chrome.runtime.sendMessage({ target: "tabaudio", audio });
-      if (r?.ok) return r.result;
-      if (r && !r.ok) throw new Error(r.error);
-    } catch (e: any) {
-      // offscreen 문서가 아직 준비 중이면 응답이 없다. 녹음기가 거절한 것은 바로 알린다
-      if (!String(e?.message ?? e).includes("Receiving end does not exist")) throw e;
-      last = e;
-    }
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`녹음기(offscreen 문서)에 연결할 수 없습니다. ${last ?? ""}`.trim());
+  const r = await offscreenCall({ target: "tabaudio", audio }, "녹음기");
+  if (!r?.ok) throw new Error(r?.error ?? "녹음기가 응답하지 않았습니다.");
+  return r.result;
 }
 
 export function tabAudioOf(tabId: number): TabAudioInfo | undefined {
