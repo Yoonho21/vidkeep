@@ -123,9 +123,6 @@ export function ivBytes(iv: number[] | undefined, seq: number): Uint8Array {
 }
 
 const keyCache = new Map<string, Promise<CryptoKey>>();
-export function clearKeyCache() {
-  keyCache.clear();
-}
 export async function decryptAes128(data: Uint8Array, keyUrl: string, iv: Uint8Array, ctx: FetchCtx): Promise<Uint8Array> {
   let kp = keyCache.get(keyUrl);
   if (!kp) {

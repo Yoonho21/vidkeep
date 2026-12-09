@@ -936,3 +936,39 @@ select.variant.small {
   border-color: var(--accent);
   color: var(--accent-strong);
 }
+
+/* 탭 소리 녹음 (Chrome 개인용) */
+.tabaudio {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+.tabaudio .ta-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.tabaudio .ta-text span {
+  color: var(--muted);
+}
+.tabaudio.on {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+.tabaudio.on .ta-text span::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: 1px;
+}

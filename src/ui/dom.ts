@@ -2,6 +2,9 @@
 import type { UiRequest } from "../shared/messages";
 import { api } from "../shared/util";
 
+/** 알림이 보이는 시간 */
+const TOAST_MS = 3500;
+
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export async function call<T = unknown>(req: UiRequest): Promise<T> {
@@ -16,7 +19,7 @@ export function toast(msg: string) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 3500);
+  toastTimer = setTimeout(() => (t.hidden = true), TOAST_MS);
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...children: (Node | string | undefined | false)[]) {

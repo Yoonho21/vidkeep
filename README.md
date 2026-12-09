@@ -120,6 +120,18 @@ VidKeep-<버전>\
 - 유튜브가 막히면 `설치.cmd`를 다시 실행하거나 `winget upgrade yt-dlp.yt-dlp`로 yt-dlp를 올리면 대부분 해결됩니다. DRM 영상(유료 영화 등)은 지원하지 않습니다.
 - 유튜브 이용약관은 제공된 기능 밖의 다운로드를 금지합니다. 본인 영상이나 권리가 있는 영상에 쓰세요.
 
+## 개인용 빌드: 탭 소리 녹음 (Chrome)
+
+다운로드가 되지 않는 음원(받을 수 없음으로 표시된 항목 등)을 위한 보조 수단입니다. 탭에서 재생되는 소리를 그대로 32비트 float WAV로 녹음합니다. 파일을 받는 것이 아니라 재생되는 소리를 녹음하므로, 받을 수 있는 음원은 다운로드가 언제나 더 원본에 가깝습니다.
+
+1. 녹음할 탭에서 툴바의 VidKeep 아이콘을 눌러 팝업을 엽니다(옆 패널에서는 Chrome이 탭 소리를 넘겨주지 않을 수 있습니다).
+2. **찾은 영상** 탭 위쪽의 **탭 소리 녹음 → 녹음**을 누른 뒤 음원을 처음부터 재생합니다.
+3. 다 들었으면 **녹음 끝내기**를 누릅니다. `VidKeep/<페이지 제목> (탭 소리 44.1kHz float).wav`로 저장됩니다. 탭을 닫으면 그때까지 녹음한 것을 저장합니다.
+
+- **음질:** 브라우저가 소리를 내보내는 샘플링 레이트(보통 출력 장치 설정)로 녹음됩니다. 음원과 레이트가 같으면 샘플이 바뀌지 않고, 다르면 Chrome이 한 번 바꿉니다. Windows **소리 설정 → 출력 장치 속성 → 형식**을 음원 레이트(대개 44.1 kHz 또는 48 kHz)에 맞추면 손실을 줄일 수 있습니다. 시험 결과는 PR 설명과 `npm run test:e2e:tabaudio`를 보세요.
+- 녹음 중에는 탭 볼륨을 100%로 두세요. 페이지·탭의 볼륨은 녹음에 그대로 반영됩니다. Windows 전체 볼륨이나 다른 프로그램 소리는 섞이지 않습니다.
+- 녹음은 탭 하나의 소리 전체를 담습니다(그 탭의 알림음 등도 포함). Chrome 전용이며 시크릿 창에서는 쓸 수 없습니다. WAV 한도(4 GiB, 48 kHz 스테레오 기준 약 3시간)에 닿으면 저장하고 끝냅니다.
+
 ## 개인용 빌드: AI 에이전트 연결 (MCP)
 
 AI 에이전트가 VidKeep을 직접 쓰게 할 수 있습니다. MCP(Model Context Protocol, AI 에이전트가 외부 프로그램을 쓰는 공개 표준) 서버 `companion/mcp.mjs`는 설치할 패키지 없이 Node만으로 돌아갑니다. Claude 전용이 아니라 Codex, Gemini CLI, Cursor, LM Studio(로컬 모델) 등 MCP를 지원하는 에이전트면 어느 것이든 됩니다.
@@ -164,6 +176,42 @@ AI 에이전트가 VidKeep을 직접 쓰게 할 수 있습니다. MCP(Model Cont
 - **AI 에이전트 연결:** 컴패니언의 로컬 통로(named pipe)는 설정에서 켰을 때만 열리고, `%LOCALAPPDATA%\VidKeep\mcp-token`의 무작위 토큰(64자)을 아는 프로그램만 붙을 수 있습니다. 에이전트는 저장 위치 묻기·AI 에이전트 연결 자체를 바꿀 수 없습니다.
 - `npm run test:safety`가 위 내용을 확인합니다.
 
+## 구조
+
+확장은 웹 페이지(content), 백그라운드, offscreen 문서(Chrome의 다운로드 엔진과 녹음기), 팝업으로 나뉜다. 개인용 빌드는 네이티브 메시징으로 컴패니언(Node)과 연결한다. 파일별 역할과 작업 실행 구조(실행기 인터페이스)는 [ARCHITECTURE.md](ARCHITECTURE.md)에 있다.
+
+```mermaid
+flowchart LR
+  subgraph Page["웹 페이지 (content)"]
+    MH["main-hook<br/>fetch·XHR·EME 엿보기"] --> ISO["isolated<br/>제목·썸네일·미디어 검사"]
+  end
+  subgraph BG["background (서비스 워커)"]
+    IDX["index<br/>메시지 라우터"]
+    DET["detector + site-rules"]
+    YT["youtube<br/>yt-dlp 확인"]
+    Q["queue"]
+    JOBS["jobs/*"]
+    ST["store"]
+    TA["tab-audio (개인용 Chrome)"]
+    MCP["mcp (개인용)"]
+    EC["engine-client"]
+  end
+  subgraph OFF["offscreen 문서 (Chrome)"]
+    EH["engine/host → worker<br/>조각 받기·OPFS·libav 합치기"]
+    REC["tab-audio 녹음기<br/>float32 WAV"]
+  end
+  UI["ui (팝업·옆 패널)"]
+  COMP["companion (Node, 개인용)<br/>yt-dlp·저장 창·녹화기·MCP 서버"]
+  ISO -->|runtime 메시지| IDX
+  UI <-->|port·메시지| IDX
+  IDX --> DET & YT & Q & JOBS & TA & MCP
+  Q --> JOBS
+  JOBS --> EC --> EH
+  TA --> EC --> REC
+  JOBS & YT & MCP -->|네이티브 메시징| COMP
+  DET & JOBS & Q --> ST
+```
+
 ## 개발
 
 ```bash
@@ -177,6 +225,7 @@ npm run test:e2e:firefox   # 설치된 Firefox(헤드리스, 임시 프로필) �
 npm run test:e2e:mcp       # AI 에이전트 연결(MCP) 종단 간 테스트 (개인용 빌드, 컴패니언 등록 필요)
 npm run test:e2e:incognito # 시크릿 창 분리 (목록 따로, 디스크 기록 없음, 창 닫으면 지움)
 npm run test:e2e:resume    # 브라우저를 껐다 켠 뒤 이어받기 (단일 파일: 남은 부분만·원본과 같은지, 유튜브: .part에 이어 받기)
+npm run test:e2e:tabaudio  # 탭 소리 녹음 음질 측정 (개인용 Chrome 빌드, 사인파 원본 대비 THD+N·크기·시간 밀림)
 npm run package            # release/ 아래 Chrome·Firefox zip 생성
 ```
 
@@ -185,7 +234,7 @@ npm run package            # release/ 아래 Chrome·Firefox zip 생성
 브라우저 시험(e2e)은 레지스트리에 등록된 컴패니언을 씁니다. 설치.cmd로 설치했다면 개발 폴더가 아니라 설치본이 돌고, 버전이 다르면 시험 시작 때 경고가 나옵니다. 컴패니언 단독·안전장치 시험은 임시 폴더를 다운로드·기록 폴더로 써서(`VIDKEEP_DOWNLOADS_DIR`, `VIDKEEP_STORE_DIR`) 실제 폴더를 건드리지 않습니다.
 
 구조:
-- `src/background` 감지(webRequest·DOM·페이지 응답), 작업 실행(`jobs.ts`), 고른 위치에 저장(`save-target.ts`), 대기열, 헤더 재현(Chrome DNR / Firefox webRequestBlocking), AI 요청 처리(`mcp.ts`)
+- `src/background` 감지(webRequest·DOM·페이지 응답), 작업 실행(`jobs/`: 작업 관리와 실행기), 고른 위치에 저장(`save-target.ts`), 대기열, 헤더 재현(Chrome DNR / Firefox webRequestBlocking), AI 요청 처리(`mcp.ts`)
 - `src/engine` 다운로드·복호화·변환·병합 워커 (Chrome은 offscreen 문서, Firefox는 배경 페이지에서 실행)
 - `src/content` 페이지의 `<video>`·fetch/XHR·EME 관찰
 - `src/ui` 팝업·사이드 패널: `popup.ts`(연결·그리기), `media-view`·`queue-view`·`jobs-view`·`settings-view`(탭별 화면), `dom.ts`·`ctx.ts`(공용 도구·상태)

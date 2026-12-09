@@ -4,11 +4,16 @@ import { ACTIVE_STATES } from "../shared/types";
 import { api } from "../shared/util";
 import { ui } from "./ctx";
 import { $, call, toast } from "./dom";
+import { formatDuration } from "../shared/util";
 import { filteredJobs, jobItem, pruneJobThumbs, tickRecordingTimes } from "./jobs-view";
 import { mediaCard } from "./media-view";
 import { queueRow, queueSummary, startQueue } from "./queue-view";
 import { aiCommand, aiCopiedMessage, fillSettings, renderAi } from "./settings-view";
 
+/** 백그라운드와 연결이 끊긴 뒤 다시 잇기까지 */
+const RECONNECT_DELAY_MS = 500;
+/** '모두 비우기'를 한 번 더 눌러 확인할 수 있는 시간 */
+const CONFIRM_WINDOW_MS = 3000;
 const isPanel = location.pathname.endsWith("panel.html");
 document.body.classList.toggle("panel", isPanel);
 
@@ -99,6 +104,8 @@ function render() {
   je.textContent = jobs.length ? "조건에 맞는 기록이 없습니다." : "다운로드 기록이 없습니다.";
   $("jobs-summary").textContent = jobs.length ? `${shown.length}개${shown.length !== jobs.length ? ` / 전체 ${jobs.length}개` : ""}${activeN ? ` · 진행 중 ${activeN}` : ""}` : "";
 
+  renderTabAudio();
+
   $("version").textContent = `VidKeep ${state.version} · ${state.browser === "firefox" ? "Firefox" : "Chrome"}${state.incognito ? " · 시크릿 창: 목록 따로, 기록 안 남김" : ""}`;
   renderAi();
   fillSettings(state.settings);
@@ -118,6 +125,60 @@ function render() {
   updateQbar();
 }
 
+// ---------- 탭 소리 녹음 (Chrome 개인용) ----------
+function renderTabAudio() {
+  const s = ui.state;
+  const box = $("tabaudio");
+  box.hidden = !s?.tabAudio || s.incognito;
+  if (box.hidden || !s) return;
+  const rec = s.audioRec;
+  box.classList.toggle("on", !!rec);
+  const btn = $<HTMLButtonElement>("btn-tabaudio");
+  if (!btn.dataset.busy) btn.textContent = rec ? "녹음 끝내기" : "녹음";
+  $("ta-status").textContent = rec
+    ? `녹음 중 ${formatDuration((Date.now() - rec.startedAt) / 1000)}${rec.sampleRate ? ` · ${(rec.sampleRate / 1000).toFixed(rec.sampleRate % 1000 ? 1 : 0)} kHz ${rec.channels}채널 float` : ""}`
+    : "받을 수 없는 음원을 재생되는 소리 그대로 녹음합니다 (32비트 float WAV).";
+}
+
+/** 스트림 ID는 확장을 연 탭(팝업)에서만 받을 수 있다. 옆 패널에서는 Chrome이 거절할 수 있다 */
+function tabStreamId(tabId: number): Promise<string> {
+  return new Promise((res, rej) =>
+    chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
+      const err = chrome.runtime.lastError;
+      if (err || !id) rej(new Error(`탭 소리를 받을 수 없습니다: ${err?.message ?? "권한 없음"}. 녹음할 탭에서 툴바 아이콘을 눌러 팝업으로 다시 시도하세요.`));
+      else res(id);
+    }),
+  );
+}
+
+async function toggleTabAudio() {
+  const btn = $<HTMLButtonElement>("btn-tabaudio");
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = "1";
+  btn.disabled = true;
+  try {
+    if (ui.state?.audioRec) {
+      btn.textContent = "저장 중…";
+      const r = await call<{ seconds: number; sampleRate: number; gaps: number; peak: number }>({ type: "ui.audioStop", tabId: ui.tabId });
+      const notes = [`${formatDuration(r.seconds)} · ${(r.sampleRate / 1000).toFixed(r.sampleRate % 1000 ? 1 : 0)} kHz`];
+      if (r.gaps) notes.push(`소리가 끊겼을 수 있는 곳 ${r.gaps}군데`);
+      if (r.peak > 1) notes.push("1을 넘는 소리도 잘리지 않고 담김");
+      toast(`녹음을 저장합니다 (${notes.join(", ")}).`);
+    } else {
+      btn.textContent = "시작 중…";
+      const streamId = await tabStreamId(ui.tabId);
+      await call({ type: "ui.audioStart", tabId: ui.tabId, streamId });
+      toast("녹음을 시작했습니다. 음원을 처음부터 재생하세요. 녹음하는 동안 탭 볼륨은 100%로 두세요.");
+    }
+  } catch (e: any) {
+    toast(e.message);
+  } finally {
+    delete btn.dataset.busy;
+    btn.disabled = false;
+    renderTabAudio();
+  }
+}
+
 // ---------- 연결 ----------
 let port: chrome.runtime.Port | undefined;
 function connect() {
@@ -128,7 +189,7 @@ function connect() {
       render();
     }
   });
-  port.onDisconnect.addListener(() => setTimeout(connect, 500));
+  port.onDisconnect.addListener(() => setTimeout(connect, RECONNECT_DELAY_MS));
   port.postMessage({ type: "subscribe", tabId: ui.tabId });
 }
 
@@ -170,6 +231,7 @@ async function init() {
       setTab(next.dataset.tab as Tab, true);
     };
   }
+  if (__PERSONAL__ && __BROWSER__ !== "firefox") $("btn-tabaudio").onclick = toggleTabAudio;
   $("btn-clear").onclick = () => call({ type: "ui.clearFinished", incognito: !!ui.state?.incognito }).catch((e) => toast(e.message));
   $("btn-ai-copy").onclick = () =>
     navigator.clipboard.writeText(aiCommand()).then(
@@ -190,7 +252,7 @@ async function init() {
         clearArmed = undefined;
         b.textContent = "모두 비우기";
         b.classList.remove("danger");
-      }, 3000);
+      }, CONFIRM_WINDOW_MS);
       return;
     }
     clearTimeout(clearArmed);
@@ -229,4 +291,7 @@ async function init() {
 init();
 
 // 녹화 중인 항목의 녹화 시간을 1초마다 고친다 (진행 소식이 뜸해도 시간이 멈춰 보이지 않게)
-setInterval(tickRecordingTimes, 1000);
+setInterval(() => {
+  tickRecordingTimes();
+  if (ui.state?.audioRec) renderTabAudio();
+}, 1000);

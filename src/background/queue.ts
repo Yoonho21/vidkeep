@@ -1,6 +1,6 @@
 // 대기열: 여러 탭·사이트에서 영상을 담아 두었다가 한 번에 받는다
 import type { DetectedMedia, QueueItem } from "../shared/types";
-import { COMPANION_MISSING, companionCall } from "./companion";
+import { COMPANION_LONG_TIMEOUT_MS, COMPANION_MISSING, companionCall } from "./companion";
 import { enqueue, pickMedia, suggestSave } from "./jobs";
 import { choicesOf, resolveChoice } from "../shared/choices";
 import { changed, isPrivateTab, QueueInternal, sameSpace, state, tabMedia } from "./store";
@@ -129,7 +129,7 @@ export async function queueStart(opts: { byAi?: boolean; incognito?: boolean } =
     let folder: string | undefined;
     if (__PERSONAL__ && state.settings.saveAs && !opts.byAi) {
       try {
-        const r = await companionCall<{ path?: string }>("pickFolder", { count: mine().length, private: incognito }, 30 * 60_000);
+        const r = await companionCall<{ path?: string }>("pickFolder", { count: mine().length, private: incognito }, COMPANION_LONG_TIMEOUT_MS);
         if (!r?.path) return { started: 0, failed: [], canceled: true };
         folder = r.path;
       } catch (e: any) {

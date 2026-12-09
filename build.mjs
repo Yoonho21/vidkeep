@@ -142,7 +142,8 @@ async function build(browser) {
 
   // 정적 파일
   const man = manifest(browser);
-  if (personal && browser === "chrome") man.permissions.push("nativeMessaging");
+  // 개인용 Chrome: 네이티브 메시징 + 탭 소리 녹음(받을 수 없는 음원용 보조 수단)
+  if (personal && browser === "chrome") man.permissions.push("nativeMessaging", "tabCapture");
   fs.writeFileSync(path.join(out, "manifest.json"), JSON.stringify(man, null, 2));
   copyDir(path.join(root, "public"), out);
   fs.copyFileSync(path.join(root, "src/ui/popup.html"), path.join(out, "ui/popup.html"));

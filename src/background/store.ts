@@ -113,11 +113,13 @@ export function onChange(l: ChangeListener) {
   return () => listeners.delete(l);
 }
 
+/** 상태 변화를 묶어 저장소에 쓰는 간격 */
+const SAVE_DEBOUNCE_MS = 300;
 let saveTimer: any;
 export function changed(tabId?: number) {
   for (const l of listeners) l(tabId);
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 300);
+  saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS);
 }
 
 async function save() {

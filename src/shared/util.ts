@@ -1,8 +1,8 @@
+// 공용 도구: 브라우저 API 묶음(api), 크기·시간 표시, 파일 이름, 주소·헤더 처리
 import type { HeaderList } from "./types";
 
 /** Firefox는 Promise 기반 browser.*, Chrome MV3는 chrome.*(Promise 지원) */
 export const api: typeof chrome = (globalThis as any).browser ?? (globalThis as any).chrome;
-export const IS_FIREFOX = __BROWSER__ === "firefox";
 
 export function hashString(s: string): string {
   // cyrb53

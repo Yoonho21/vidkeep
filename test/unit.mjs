@@ -27,6 +27,8 @@ export * from "./src/shared/util";
 export { siteOf } from "./src/background/headers";
 export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
+export * from "./src/shared/wav";
+export { blockedReasonFor } from "./src/background/site-rules";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -179,6 +181,42 @@ check(m.ytVideoId("https://evil.com/watch?v=jNQXAC9IVRw") === undefined && m.ytV
 
 // 확장과 컴패니언의 영상 형식 목록은 같아야 한다 (다르면 받은 파일을 열거나 옮기지 못함)
 check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 형식 목록: 확장(util.ts) = 컴패니언(lib.mjs)");
+
+// ---------- 사이트별 받을 수 없음 규칙 ----------
+{
+  const clip = new URL("https://cdn1.suno.ai/clip/0a1b2c3d-1111-2222-3333-444455556666.m4a");
+  check(!!m.blockedReasonFor(clip, "https://suno.com/song/x"), "Suno 페이지의 재생용 음성은 받을 수 없음");
+  check(m.blockedReasonFor(clip, "https://example.com/") === undefined, "다른 사이트의 같은 모양 주소는 막지 않음");
+  check(m.blockedReasonFor(new URL("https://cdn1.suno.ai/a.mp3"), "https://suno.com/") === undefined, "Suno 페이지라도 다른 파일은 막지 않음");
+}
+
+// ---------- 탭 소리 녹음: 32비트 float WAV ----------
+{
+  const hd = m.wavF32Header(44100, 2, 1000);
+  const v = new DataView(hd.buffer);
+  const tag = (at) => String.fromCharCode(...hd.slice(at, at + 4));
+  check(hd.length === m.WAV_F32_HEADER_BYTES && hd.length === 58, "WAV 머리말 길이 58바이트");
+  check(tag(0) === "RIFF" && tag(8) === "WAVE" && tag(12) === "fmt " && tag(38) === "fact" && tag(50) === "data", "WAV 머리말: 조각 이름 순서");
+  check(v.getUint16(20, true) === 3 && v.getUint16(34, true) === 32, "WAV 형식: IEEE float 32비트");
+  check(v.getUint32(24, true) === 44100 && v.getUint16(22, true) === 2 && v.getUint32(28, true) === 44100 * 8 && v.getUint16(32, true) === 8, "WAV 형식: 레이트·채널·바이트율·블록");
+  check(v.getUint32(46, true) === 1000 && v.getUint32(54, true) === 8000 && v.getUint32(4, true) === 50 + 8000, "WAV 크기 칸: fact 프레임 수, data 바이트, RIFF 크기");
+  check(throws(() => m.wavF32Header(48000, 2, 2 ** 29)), "WAV 크기 한도(4 GiB)를 넘으면 거절");
+  const il = m.interleaveF32([new Float32Array([0.5, -1.5]), new Float32Array([0.25, 2])], 2);
+  check(eq([...new Float32Array(il.buffer)], [0.5, 0.25, -1.5, 2]), "채널 묶기: L R L R 순서, 1을 넘는 값도 그대로");
+  // ffprobe가 있으면 실제 파일로 읽히는지도 본다
+  try {
+    const f = path.join(os.tmpdir(), `vk-unit-${process.pid}.wav`);
+    const body = m.interleaveF32([new Float32Array(441).fill(0.1), new Float32Array(441).fill(-0.1)], 441);
+    fs.writeFileSync(f, Buffer.concat([m.wavF32Header(44100, 2, 441), body]));
+    const { execFileSync } = await import("node:child_process");
+    const j = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", f]).toString());
+    fs.rmSync(f, { force: true });
+    const st = j.streams?.[0] ?? {};
+    check(st.codec_name === "pcm_f32le" && st.sample_rate === "44100" && st.channels === 2 && Number(st.duration) === 0.01, "ffprobe: pcm_f32le 44.1 kHz 2채널 0.01초", JSON.stringify(st));
+  } catch (e) {
+    if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
+  }
+}
 
 function throws(fn) {
   try {

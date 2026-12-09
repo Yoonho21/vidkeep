@@ -2,6 +2,7 @@
 import { installCloseGuard } from "./close-guard";
 import type { ContentMessage, UiRequest, UiState } from "../shared/messages";
 import type { DetectedMedia } from "../shared/types";
+import { FINAL_STATES } from "../shared/types";
 import { api } from "../shared/util";
 import { handleContentMessage, installNetworkDetector, pageMoved } from "./detector";
 import { restoreHeaderRules } from "./headers";
@@ -10,37 +11,38 @@ import {
   cancelJob,
   clearFinished,
   enqueue,
-  suggestSave,
-  installDownloadWatcher,
-  installEngineBridge,
-  reattachRecordings,
+  installJobs,
   markInterrupted,
   pump,
   purgePrivate,
+  reattachRecordings,
   recordingOf,
   recoverRecordings,
   removeJob,
   retryJob,
   stopLive,
+  suggestSave,
 } from "./jobs";
 import { changed, clearTab, isPrivateTab, notePrivateTab, onChange, removeTab, restore, sameSpace, setSettings, state, tabMedia } from "./store";
 import { autoProbe, detectYouTube, scanOpenYouTubeTabs } from "./youtube";
-import { COMPANION_MISSING, companionCall } from "./companion";
+import { COMPANION_LONG_TIMEOUT_MS, COMPANION_MISSING, companionCall } from "./companion";
 import { queueAdd, queueAddAll, queueClear, queueMove, queueRemove, queueSetVariant, queueStart, queueView } from "./queue";
 import { aiStatus, installAiBridge, syncAi } from "./mcp";
+import { installTabAudio, startTabAudio, stopTabAudio, tabAudioOf } from "./tab-audio";
 
 // 리스너는 서비스 워커가 깨어날 때마다 최상위에서 동기적으로 등록해야 한다
 installNetworkDetector();
-installDownloadWatcher();
-installEngineBridge();
+installJobs();
 installCloseGuard();
+// 탭 소리 녹음: Chrome 개인용 빌드에서만 (Firefox에는 tabCapture가 없다). 빌드 상수를 그대로 써야 다른 빌드에서 코드가 빠진다
+if (__PERSONAL__ && __BROWSER__ !== "firefox") installTabAudio((tabId) => changed(tabId));
 const ready = (async () => {
   await restore();
   // 서비스 워커가 다시 깨어나면 탭별 시크릿 여부부터 다시 모은다
   for (const t of await api.tabs.query({}).catch(() => [] as chrome.tabs.Tab[])) notePrivateTab(t.id, t.incognito);
   // 꺼져 있는 사이 시크릿 창이 모두 닫혔으면 남은 시크릿 항목을 지운다
   await purgeIfNoPrivateWindow();
-  const activeKeys = new Set([...state.jobs.values()].filter((j) => !["done", "error", "canceled"].includes(j.state)).map((j) => j.jobId));
+  const activeKeys = new Set([...state.jobs.values()].filter((j) => !FINAL_STATES.has(j.state)).map((j) => j.jobId));
   await restoreHeaderRules(activeKeys).catch(() => {});
   refreshAllBadges();
   if (__PERSONAL__) scanOpenYouTubeTabs(api);
@@ -108,6 +110,9 @@ onChange((tabId) => {
 });
 
 // ---------- UI 연결 (팝업, 사이드 패널) ----------
+const TAB_AUDIO_UNAVAILABLE = "이 빌드에서는 탭 소리 녹음을 쓸 수 없습니다.";
+/** 상태 변화를 묶어 화면에 보내는 간격 */
+const UI_PUSH_DEBOUNCE_MS = 120;
 const ports = new Map<chrome.runtime.Port, number>();
 function uiState(tabId: number): UiState {
   const incognito = isPrivateTab(tabId);
@@ -130,6 +135,8 @@ function uiState(tabId: number): UiState {
     browser: __BROWSER__,
     version: __VERSION__,
     ai: __PERSONAL__ ? { ...aiStatus } : undefined,
+    tabAudio: (__PERSONAL__ && __BROWSER__ !== "firefox") || undefined,
+    audioRec: __PERSONAL__ && __BROWSER__ !== "firefox" ? tabAudioOf(tabId) : undefined,
   };
 }
 let pushTimer: any;
@@ -144,7 +151,7 @@ function scheduleUiPush(_tabId?: number) {
         ports.delete(port);
       }
     }
-  }, 120);
+  }, UI_PUSH_DEBOUNCE_MS);
 }
 /** 확장 자체 페이지(팝업·사이드 패널)에서 온 것인가. 콘텐츠 스크립트는 웹 페이지 주소를 가진다 */
 const fromExtensionPage = (url: string | undefined) => !!url && url.startsWith(api.runtime.getURL(""));
@@ -178,7 +185,7 @@ async function handleUi(msg: UiRequest): Promise<any> {
         if (recordingOf(msg.tabId, s.snapshot)) throw new Error(ALREADY_RECORDING);
         snapshot = s.snapshot;
         try {
-          const r = await companionCall<{ path?: string; canceled?: boolean }>("pickSave", { name: s.filename, ext: s.ext, private: isPrivateTab(msg.tabId) }, 30 * 60_000);
+          const r = await companionCall<{ path?: string; canceled?: boolean }>("pickSave", { name: s.filename, ext: s.ext, private: isPrivateTab(msg.tabId) }, COMPANION_LONG_TIMEOUT_MS);
           if (!r?.path) return { canceled: true };
           targetPath = r.path;
         } catch (e: any) {
@@ -232,6 +239,17 @@ async function handleUi(msg: UiRequest): Promise<any> {
       return queueClear(!!msg.incognito);
     case "ui.queueStart":
       return queueStart({ incognito: !!msg.incognito });
+    // 조건 안에서 불러야 빌드 상수가 거짓인 빌드에서 녹음 코드가 통째로 빠진다 (throw 뒤 코드는 esbuild가 지우지 않는다)
+    case "ui.audioStart":
+      if (__PERSONAL__ && __BROWSER__ !== "firefox") {
+        // 시크릿 창의 녹음은 일반 다운로드 기록과 섞이므로 아직 막는다
+        if (isPrivateTab(msg.tabId)) throw new Error("시크릿 창에서는 탭 소리 녹음을 쓸 수 없습니다.");
+        return startTabAudio(msg.tabId, msg.streamId);
+      }
+      throw new Error(TAB_AUDIO_UNAVAILABLE);
+    case "ui.audioStop":
+      if (__PERSONAL__ && __BROWSER__ !== "firefox") return stopTabAudio(msg.tabId);
+      throw new Error(TAB_AUDIO_UNAVAILABLE);
     case "ui.setSettings":
       await setSettings(msg.patch);
       pump();

@@ -136,6 +136,8 @@ const probes = new Map<string, Promise<Probe | undefined>>();
 /** 사이트별로 연달아 "받을 수 없음"이 나온 횟수. 3번이면 그 사이트는 이번 실행 동안 더 묻지 않는다 (페이지마다 yt-dlp를 띄우지 않게) */
 const siteMisses = new Map<string, number>();
 const SITE_MISS_LIMIT = 3;
+/** yt-dlp가 이 페이지를 받을 수 있는지 묻는 요청의 제한 시간 */
+const PROBE_TIMEOUT_MS = 60_000;
 const siteOf = (u: string) => {
   try {
     return new URL(u).hostname.toLowerCase();
@@ -171,7 +173,7 @@ export function autoProbe(tabId: number) {
   let p = probes.get(key);
   if (!p) {
     if ((siteMisses.get(site) ?? 0) >= SITE_MISS_LIMIT) return;
-    p = companionCall<Probe>("probe", { url: key }, 60_000).then(
+    p = companionCall<Probe>("probe", { url: key }, PROBE_TIMEOUT_MS).then(
       (r) => {
         // 받을 수 있는 페이지가 하나라도 있으면 그 사이트는 계속 묻는다
         if (r?.supported) siteMisses.delete(site);

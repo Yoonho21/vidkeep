@@ -13,13 +13,20 @@ import { changed, clearTab, setSettings, state, tabMedia } from "./store";
 
 export const aiStatus: AiStatus = { on: false, listening: false };
 
-const ACTIVE = ACTIVE_STATES;
 /** AI가 바꿀 수 있는 설정 (저장 위치 묻기·AI 에이전트 연결 자체는 사용자만 바꾼다) */
 const AI_SETTINGS: (keyof Settings)[] = ["subfolder", "container", "maxConcurrent", "segmentConcurrency", "preferredAudioLang", "minSizeKB", "notify"];
 
 let refreshTimer: any;
 let retryTimer: any;
-let retryDelay = 5_000;
+/** 컴패니언에 통로를 열어 달라는 요청의 제한 시간 */
+const ENABLE_TIMEOUT_MS = 15_000;
+/** 통로가 열린 뒤 상태를 다시 보는 간격 / 아직 열리는 중일 때의 간격 */
+const REFRESH_LISTENING_MS = 30_000;
+const REFRESH_OPENING_MS = 2_000;
+/** 실패하면 이 간격부터 두 배씩 늘려 다시 시도한다 (최대 RETRY_MAX_MS) */
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
+let retryDelay = RETRY_FIRST_MS;
 
 /** 설정에 맞춰 컴패니언의 통로를 열거나 닫고, 상태를 갱신한다 */
 export async function syncAi() {
@@ -29,16 +36,16 @@ export async function syncAi() {
   clearTimeout(retryTimer);
   if (!want && !aiStatus.on) return;
   try {
-    const r = await companionCall<{ on: boolean; listening: boolean; error?: string; script?: string }>("mcpEnable", { on: want, browser: __BROWSER__ }, 15_000);
+    const r = await companionCall<{ on: boolean; listening: boolean; error?: string; script?: string }>("mcpEnable", { on: want, browser: __BROWSER__ }, ENABLE_TIMEOUT_MS);
     Object.assign(aiStatus, { on: r.on, listening: r.listening, error: r.error, script: r.script });
-    retryDelay = 5_000;
+    retryDelay = RETRY_FIRST_MS;
     // 통로가 열리는 데 잠깐 걸리고, 다른 브라우저가 쥐고 있던 통로를 넘겨받을 수도 있으므로 주기적으로 상태를 다시 본다
-    if (want) refreshTimer = setTimeout(syncAi, aiStatus.listening ? 30_000 : 2_000);
+    if (want) refreshTimer = setTimeout(syncAi, aiStatus.listening ? REFRESH_LISTENING_MS : REFRESH_OPENING_MS);
   } catch (e: any) {
     Object.assign(aiStatus, { on: want, listening: false, error: String(e?.message ?? e) });
     if (want) {
       retryTimer = setTimeout(syncAi, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 60_000);
+      retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
     }
   }
   changed();
@@ -78,7 +85,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       return {
         version: __VERSION__,
         browser: __BROWSER__,
-        activeJobs: [...state.jobs.values()].filter((j) => !j.incognito && ACTIVE.has(j.state)).length,
+        activeJobs: [...state.jobs.values()].filter((j) => !j.incognito && ACTIVE_STATES.has(j.state)).length,
         queue: queueView().length,
         saveFolder: `다운로드 폴더\\${state.settings.subfolder || ""}`,
       };
@@ -128,7 +135,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       const limit = Math.min(200, Math.max(1, Number(a.limit) || 20));
       const list = [...state.jobs.values()]
         .filter((j) => !j.incognito)
-        .filter((j) => (f === "active" ? ACTIVE.has(j.state) : f === "done" ? j.state === "done" : f === "failed" ? j.state === "error" || j.state === "canceled" : true))
+        .filter((j) => (f === "active" ? ACTIVE_STATES.has(j.state) : f === "done" ? j.state === "done" : f === "failed" ? j.state === "error" || j.state === "canceled" : true))
         .sort((x, y) => y.createdAt - x.createdAt)
         .slice(0, limit);
       return Promise.all(list.map(jobView));

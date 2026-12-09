@@ -129,10 +129,10 @@ export function parseHls(text: string, baseUrl: string, preferLang = "ko"): HlsM
     sortVariants(variants);
     return { type: "master", variants, drm: !!drmReason, drmReason };
   }
-  return parseHlsMedia(m, text, baseUrl, drmReason);
+  return parseHlsMedia(m, baseUrl, drmReason);
 }
 
-function parseHlsMedia(m: any, text: string, baseUrl: string, drmReason?: string): HlsMedia {
+function parseHlsMedia(m: any, baseUrl: string, drmReason?: string): HlsMedia {
   let seq: number = m.mediaSequence ?? 0;
   const segments: SegmentRef[] = [];
   let duration = 0;

@@ -30,6 +30,7 @@
     "test:e2e:youtube": "node test/e2e-youtube.mjs",
     "test:e2e:mcp": "node test/e2e-mcp.mjs",
     "test:safety": "node test/test-safety.mjs",
+    "test:e2e:tabaudio": "node build.mjs --personal --chrome && node test/e2e-tabaudio.mjs",
     "mcp": "node companion/mcp.mjs",
     "setup": "node companion/setup.mjs",
     "bundle": "node scripts/bundle.mjs"
