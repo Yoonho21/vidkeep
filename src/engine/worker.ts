@@ -1,6 +1,7 @@
 // 다운로드 엔진 워커: 작업 계획(JobPlan)을 받아 세그먼트를 병렬로 받고, 기록하고, 합친다.
 import type { WorkerIn, WorkerOut } from "../shared/messages";
 import type { HttpCheckpoint, JobPlan, JobState, SegmentRef, TrackPlan } from "../shared/types";
+import { CANCELED_ERROR } from "../shared/types";
 import { parseHlsMediaText } from "../shared/manifest";
 import { sleep } from "../shared/util";
 import { AbortedError, decryptAes128, fetchBytes, FetchCtx, HttpError, ivBytes } from "./fetcher";
@@ -221,7 +222,7 @@ async function runJob(plan: JobPlan) {
       post({ ev: "done", r: { jobId: plan.jobId, opfsName: out.name, ext: plan.ext, size: out.size, warnings: prog.warnings, blob } });
     } catch (e: any) {
       await out.remove().catch(() => {});
-      post({ ev: "failed", jobId: plan.jobId, error: e instanceof AbortedError ? "canceled" : String(e?.message ?? e) });
+      post({ ev: "failed", jobId: plan.jobId, error: e instanceof AbortedError ? CANCELED_ERROR : String(e?.message ?? e) });
     } finally {
       running.delete(plan.jobId);
     }
@@ -247,7 +248,7 @@ async function runJob(plan: JobPlan) {
   } catch (e: any) {
     for (const f of temp) await f.remove().catch(() => {});
     await removeOpfs(`vk-${plan.jobId}-out.${plan.ext}`);
-    post({ ev: "failed", jobId: plan.jobId, error: e instanceof AbortedError ? "canceled" : String(e?.message ?? e) });
+    post({ ev: "failed", jobId: plan.jobId, error: e instanceof AbortedError ? CANCELED_ERROR : String(e?.message ?? e) });
   } finally {
     running.delete(plan.jobId);
   }

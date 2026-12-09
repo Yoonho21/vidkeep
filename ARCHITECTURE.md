@@ -40,7 +40,7 @@ vidkeep/
 | `src/background/jobs/engine-runner.ts` | 다운로드 엔진(HLS/DASH/단일 파일) 실행기, 엔진 이벤트 처리, 브라우저 녹화 복구 요청 |
 | `src/background/jobs/ytdlp-runner.ts` | yt-dlp 실행기(개인용): 다운로드·녹화, 재접속, 실패 시 브라우저 녹화 전환 |
 | `src/background/jobs/browser-download.ts` | 브라우저 다운로드 API로 받기·이어받기·진행 감시 |
-| `src/background/jobs/mp3.ts` | MP3 변환 후처리기(개인용) |
+| `src/background/jobs/mp3-postprocessor.ts` | MP3 변환 후처리기(개인용) |
 | `src/background/jobs/plan.ts` | 고른 화질에서 받을 트랙(재생 목록) 정하기 |
 | `src/background/jobs/naming.ts`, `progress.ts`, `notify.ts` | 파일 이름, 속도 계산, 완료 알림 |
 | `src/background/jobs/index.ts` | 바깥에 보이는 작업 API와 `installJobs()`(실행기 등록 순서) |
@@ -170,6 +170,19 @@ flowchart LR
   JOBS & YT & MCP -->|네이티브 메시징| COMP
   DET & JOBS & Q --> ST
 ```
+
+### 2.6 이름 규칙
+
+| 대상 | 규칙 | 예 |
+|------|------|----|
+| 파일 | kebab-case. 실행기는 `-runner`, 후처리기는 `-postprocessor`, 화면 조각은 `-view` | `engine-runner.ts`, `mp3-postprocessor.ts`, `jobs-view.ts` |
+| 상수 | UPPER_SNAKE_CASE. 수량에는 단위를 붙인다: 시간 `_MS`/`_SEC`, 크기 `_BYTES`. 한계값은 `<대상>_MAX`/`_MIN` | `POLL_INTERVAL_MS`, `PIECE_MAX_BYTES`, `TITLE_MAX` |
+| 다른 문맥 호출 | `<대상>Call` | `engineCall`, `companionCall`, `offscreenCall` |
+| 초기 등록 | `install<기능>` (한 번만 부른다) | `installJobs`, `installTabAudio` |
+| 조회 | `<대상>Of`, `<대상>For` | `recordingOf`, `blockedReasonFor` |
+| 공용 표시 값 | 문자열을 직접 쓰지 않고 `shared/types.ts`의 상수를 쓴다 | `CANCELED_ERROR`, `FINAL_STATES` |
+
+모든 소스 파일은 첫 줄에 그 파일이 맡는 일을 한 줄 주석으로 적는다.
 
 ## 3. 현재 상태
 

@@ -5,7 +5,7 @@ import type { EngineEvent } from "../../shared/messages";
 import type { DetectedMedia, Variant } from "../../shared/types";
 import { FINAL_STATES } from "../../shared/types";
 import { api, splitHeaders } from "../../shared/util";
-import { engine, onEngineEvent } from "../engine-client";
+import { engineCall, onEngineEvent } from "../engine-client";
 import { addHeaderRules, hostsOf, removeHeaderRules } from "../headers";
 import { writeToTarget } from "../save-target";
 import { changed, JobInternal, state } from "../store";
@@ -22,7 +22,7 @@ const ENGINE_SPEED_MIN_SEC = 0.5;
 /** 엔진이 만든 임시 파일과 blob: URL을 놓아준다 */
 function releaseEngine(j: JobInternal) {
   if (!j.opfsName) return;
-  engine({ cmd: "release", jobId: j.jobId, opfsName: j.opfsName, blobUrl: j.blobUrl }).catch(() => {});
+  engineCall({ cmd: "release", jobId: j.jobId, opfsName: j.opfsName, blobUrl: j.blobUrl }).catch(() => {});
   j.opfsName = undefined;
   j.blobUrl = undefined;
 }
@@ -47,7 +47,7 @@ async function startSingleFile(j: JobInternal, m: DetectedMedia, url: string, ex
   j.state = "downloading";
   resetSpeed(j);
   changed();
-  await engine({ cmd: "start", plan });
+  await engineCall({ cmd: "start", plan });
 }
 
 async function start(j: JobInternal, v: Variant) {
@@ -84,7 +84,7 @@ async function start(j: JobInternal, v: Variant) {
   j.state = "downloading";
   j.lastTick = Date.now();
   changed();
-  await engine({ cmd: "start", plan });
+  await engineCall({ cmd: "start", plan });
 }
 
 export const engineRunner: JobRunner = {
@@ -96,15 +96,15 @@ export const engineRunner: JobRunner = {
       // 브라우저가 직접 받는 중이거나, 결과를 저장하는 중
       await api.downloads.cancel(j.downloadId).catch(() => {});
     } else if (prev === "downloading" || prev === "muxing") {
-      await engine({ cmd: "cancel", jobId: j.jobId }).catch(() => {});
+      await engineCall({ cmd: "cancel", jobId: j.jobId }).catch(() => {});
     }
   },
   async stopLive(j) {
-    await engine({ cmd: "stopLive", jobId: j.jobId });
+    await engineCall({ cmd: "stopLive", jobId: j.jobId });
   },
   discardPartial(j) {
     if (!j.resumeName) return;
-    engine({ cmd: "release", jobId: j.jobId, opfsName: j.resumeName }).catch(() => {});
+    engineCall({ cmd: "release", jobId: j.jobId, opfsName: j.resumeName }).catch(() => {});
     j.resumeName = j.checkpoint = undefined;
   },
 };
@@ -132,7 +132,7 @@ async function onEngine(e: EngineEvent) {
   }
   const j = state.jobs.get(e.r.jobId);
   if (!j) {
-    if (e.r.opfsName) engine({ cmd: "release", jobId: e.r.jobId, opfsName: e.r.opfsName, blobUrl: e.blobUrl }).catch(() => {});
+    if (e.r.opfsName) engineCall({ cmd: "release", jobId: e.r.jobId, opfsName: e.r.opfsName, blobUrl: e.blobUrl }).catch(() => {});
     return;
   }
   removeHeaderRules(j.jobId);
@@ -163,7 +163,7 @@ export function recoverRecordings() {
   for (const j of state.jobs.values()) {
     if (!j.recovering || !j.recoverPlan || FINAL_STATES.has(j.state)) continue;
     const { roles, ext, audioOnly } = j.recoverPlan;
-    engine({ cmd: "recover", jobId: j.jobId, roles, ext, audioOnly }).catch((e) => fail(j, `녹화를 복구하지 못했습니다: ${String(e?.message ?? e)}`));
+    engineCall({ cmd: "recover", jobId: j.jobId, roles, ext, audioOnly }).catch((e) => fail(j, `녹화를 복구하지 못했습니다: ${String(e?.message ?? e)}`));
   }
 }
 

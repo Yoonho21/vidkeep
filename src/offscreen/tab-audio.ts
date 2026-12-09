@@ -13,7 +13,7 @@ const GAP_TOLERANCE_SEC = 0.05;
  * 아직 읽지 않은 소리 조각을 몇 개까지 쌓아 둘지. 넘치면 브라우저가 오래된 조각을 버린다.
  * 조각 하나는 약 10 ms라 200개면 약 2초: 문서가 잠깐 바빠도 버려지지 않게 넉넉히 둔다
  */
-const PROCESSOR_BUFFER = 200;
+const PROCESSOR_MAX_BUFFER = 200;
 
 interface Rec {
   recId: string;
@@ -116,7 +116,7 @@ export class TabAudioRecorder {
 
   private async pump(r: Rec) {
     // TypeScript의 정의는 워커용(트랙을 넘겨받는 형태)뿐이라, 문서에서 트랙을 바로 넘기는 Chrome 형태로 부른다
-    const processor: { readable: ReadableStream<AudioData> } = new (MediaStreamTrackProcessor as any)({ track: r.track, maxBufferSize: PROCESSOR_BUFFER });
+    const processor: { readable: ReadableStream<AudioData> } = new (MediaStreamTrackProcessor as any)({ track: r.track, maxBufferSize: PROCESSOR_MAX_BUFFER });
     r.reader = processor.readable.getReader();
     let first = true;
     for (;;) {

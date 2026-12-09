@@ -13,7 +13,6 @@ import { changed, clearTab, setSettings, state, tabMedia } from "./store";
 
 export const aiStatus: AiStatus = { on: false, listening: false };
 
-const ACTIVE = ACTIVE_STATES;
 /** AI가 바꿀 수 있는 설정 (저장 위치 묻기·AI 에이전트 연결 자체는 사용자만 바꾼다) */
 const AI_SETTINGS: (keyof Settings)[] = ["subfolder", "container", "maxConcurrent", "segmentConcurrency", "preferredAudioLang", "minSizeKB", "notify"];
 
@@ -86,7 +85,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       return {
         version: __VERSION__,
         browser: __BROWSER__,
-        activeJobs: [...state.jobs.values()].filter((j) => !j.incognito && ACTIVE.has(j.state)).length,
+        activeJobs: [...state.jobs.values()].filter((j) => !j.incognito && ACTIVE_STATES.has(j.state)).length,
         queue: queueView().length,
         saveFolder: `다운로드 폴더\\${state.settings.subfolder || ""}`,
       };
@@ -136,7 +135,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       const limit = Math.min(200, Math.max(1, Number(a.limit) || 20));
       const list = [...state.jobs.values()]
         .filter((j) => !j.incognito)
-        .filter((j) => (f === "active" ? ACTIVE.has(j.state) : f === "done" ? j.state === "done" : f === "failed" ? j.state === "error" || j.state === "canceled" : true))
+        .filter((j) => (f === "active" ? ACTIVE_STATES.has(j.state) : f === "done" ? j.state === "done" : f === "failed" ? j.state === "error" || j.state === "canceled" : true))
         .sort((x, y) => y.createdAt - x.createdAt)
         .slice(0, limit);
       return Promise.all(list.map(jobView));

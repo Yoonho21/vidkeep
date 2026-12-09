@@ -95,7 +95,8 @@ function upsert(m: DetectedMedia) {
 }
 
 /** HLS/DASH 매니페스트를 받아 분석한 뒤 목록에 올린다 */
-export function analyzeManifest(tabId: number, url: string, kind: "hls" | "dash" | "unknown", headers: HeaderList, pageUrl?: string, source: DetectedMedia["source"] = "network") {
+/** 형식(HLS/DASH)은 주소가 아니라 받은 내용으로 판정한다 */
+export function analyzeManifest(tabId: number, url: string, headers: HeaderList, pageUrl?: string, source: DetectedMedia["source"] = "network") {
   // 생방송 갱신용 값은 떼고 같은 목록 파일로 본다
   url = stripHlsDirectives(url);
   // 토큰만 다른 같은 목록 파일은 하나로 본다
@@ -288,8 +289,8 @@ function onResponse(d: any) {
     else for (const t of await tabsForInitiator(d.initiator || d.originUrl || d.documentUrl)) fn(t);
   };
 
-  if (isHlsHint(d.url, mime)) return void deliver((t) => analyzeManifest(t, d.url, "hls", reqHeaders));
-  if (isDashHint(d.url, mime)) return void deliver((t) => analyzeManifest(t, d.url, "dash", reqHeaders));
+  if (isHlsHint(d.url, mime)) return void deliver((t) => analyzeManifest(t, d.url, reqHeaders));
+  if (isDashHint(d.url, mime)) return void deliver((t) => analyzeManifest(t, d.url, reqHeaders));
 
   const ext = extFromMime(mime) ?? extFromUrl(u);
   const isMediaType = d.type === "media" || /^(video|audio)\//i.test(mime);
@@ -374,7 +375,7 @@ export function handleContentMessage(msg: ContentMessage, tabId: number) {
       break;
     }
     case "page.sniff":
-      analyzeManifest(tabId, msg.url, msg.kind, headersForUrl(msg.url), msg.pageUrl, "sniff");
+      analyzeManifest(tabId, msg.url, headersForUrl(msg.url), msg.pageUrl, "sniff");
       break;
     case "page.nvod":
       addNaverVod(tabId, msg.title, msg.mp4s, msg.pageUrl);
@@ -385,8 +386,8 @@ export function handleContentMessage(msg: ContentMessage, tabId: number) {
       for (const it of msg.items) {
         const u = safeUrl(it.url);
         if (!u || !/^https?:$/.test(u.protocol) || unsupportedHost(u.hostname)) continue;
-        if (isHlsHint(u.href)) analyzeManifest(tabId, u.href, "hls", headersForUrl(u.href), msg.pageUrl, "dom");
-        else if (isDashHint(u.href)) analyzeManifest(tabId, u.href, "dash", headersForUrl(u.href), msg.pageUrl, "dom");
+        if (isHlsHint(u.href)) analyzeManifest(tabId, u.href, headersForUrl(u.href), msg.pageUrl, "dom");
+        else if (isDashHint(u.href)) analyzeManifest(tabId, u.href, headersForUrl(u.href), msg.pageUrl, "dom");
         else {
           const ext = extFromUrl(u);
           // 확장자가 없는 주소는 <video>에서 왔으면 영상으로 본다

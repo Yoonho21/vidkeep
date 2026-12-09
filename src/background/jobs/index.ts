@@ -7,7 +7,7 @@
 import { installBrowserDownloads } from "./browser-download";
 import { engineRunner, installEngineRunner } from "./engine-runner";
 import { registerPostProcessor, registerRunner } from "./lifecycle";
-import { mp3PostProcessor } from "./mp3";
+import { mp3PostProcessor } from "./mp3-postprocessor";
 import { installYtdlpRunner, ytdlpRunner } from "./ytdlp-runner";
 
 export {

@@ -117,7 +117,7 @@ function scanMedia() {
 const JUNK_MEDIA = /^https:\/\/(?:cdn-o\.suno\.com\/sil-\d+\.mp3|studio-api[^/]*\.suno\.com\/api\/forbidden\.webm)/i;
 
 /** 페이지 변화 뒤 미디어 검사까지 기다리는 시간(ms). 변화가 잦을수록 길게 묶는다 */
-const SCAN_DELAY = { default: 800, domReady: 200, loadstart: 300, load: 500, mutation: 1200 } as const;
+const SCAN_DELAY_MS = { default: 800, domReady: 200, loadstart: 300, load: 500, mutation: 1200 } as const;
 /** 재생 시작 뒤 썸네일 장면을 다시 보내기까지 */
 const META_AFTER_PLAY_MS = 1500;
 /** 페이지가 실제로 불러갔는지 다시 확인하기까지 */
@@ -127,7 +127,7 @@ const NVOD_CHECK_INTERVAL_MS = 2000;
 const NVOD_WAITING_MAX = 60;
 
 let scanTimer: any;
-function scheduleScan(delay: number = SCAN_DELAY.default) {
+function scheduleScan(delay: number = SCAN_DELAY_MS.default) {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(() => {
     scanMedia();
@@ -207,21 +207,21 @@ window.addEventListener("message", (e) => {
 });
 
 // 미디어 요소가 새로 로드될 때 (loadstart는 버블링되지 않으므로 캡처 단계에서 받는다)
-document.addEventListener("loadstart", () => scheduleScan(SCAN_DELAY.loadstart), true);
+document.addEventListener("loadstart", () => scheduleScan(SCAN_DELAY_MS.loadstart), true);
 // 대표 이미지가 없거나 지난 페이지 것이면 영상이 재생된 뒤 장면으로 썸네일을 다시 보낸다
 document.addEventListener("playing", () => setTimeout(sendMeta, META_AFTER_PLAY_MS), true);
 document.addEventListener("DOMContentLoaded", () => {
   sendMeta(); // 제목은 DOM 변화로 미뤄지는 검사와 따로 즉시 보낸다
-  scheduleScan(SCAN_DELAY.domReady);
+  scheduleScan(SCAN_DELAY_MS.domReady);
 });
 if (document.readyState !== "loading") sendMeta();
-window.addEventListener("load", () => scheduleScan(SCAN_DELAY.load));
-new MutationObserver(() => scheduleScan(SCAN_DELAY.mutation)).observe(document, { childList: true, subtree: true });
+window.addEventListener("load", () => scheduleScan(SCAN_DELAY_MS.load));
+new MutationObserver(() => scheduleScan(SCAN_DELAY_MS.mutation)).observe(document, { childList: true, subtree: true });
 if (isTop) {
   // SPA 제목 변경
   const titleObs = new MutationObserver(() => {
     lastMeta = "";
-    scheduleScan(SCAN_DELAY.load);
+    scheduleScan(SCAN_DELAY_MS.load);
   });
   const watchTitle = () => {
     const t = document.querySelector("title");

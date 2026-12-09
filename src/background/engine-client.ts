@@ -62,7 +62,7 @@ export async function offscreenCall(message: object, what: string): Promise<any>
   throw new Error(`${what}(offscreen 문서)에 연결할 수 없습니다.`);
 }
 
-export async function engine(command: EngineCommand): Promise<any> {
+export async function engineCall(command: EngineCommand): Promise<any> {
   if (__BROWSER__ === "firefox") {
     ffHost ??= new EngineHost((e) => listener(e));
     return ffHost.handle(command);

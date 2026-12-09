@@ -1,3 +1,4 @@
+// 확장 안 문맥(UI, 백그라운드, 콘텐츠 스크립트, offscreen) 사이에 오가는 메시지 형식
 import type { DetectedMedia, EngineProgress, EngineResult, JobInfo, JobPlan, QueueItem, Settings } from "./types";
 
 /** UI → 백그라운드 */

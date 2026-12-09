@@ -234,7 +234,7 @@ npm run package            # release/ 아래 Chrome·Firefox zip 생성
 브라우저 시험(e2e)은 레지스트리에 등록된 컴패니언을 씁니다. 설치.cmd로 설치했다면 개발 폴더가 아니라 설치본이 돌고, 버전이 다르면 시험 시작 때 경고가 나옵니다. 컴패니언 단독·안전장치 시험은 임시 폴더를 다운로드·기록 폴더로 써서(`VIDKEEP_DOWNLOADS_DIR`, `VIDKEEP_STORE_DIR`) 실제 폴더를 건드리지 않습니다.
 
 구조:
-- `src/background` 감지(webRequest·DOM·페이지 응답), 작업 실행(`jobs.ts`), 고른 위치에 저장(`save-target.ts`), 대기열, 헤더 재현(Chrome DNR / Firefox webRequestBlocking), AI 요청 처리(`mcp.ts`)
+- `src/background` 감지(webRequest·DOM·페이지 응답), 작업 실행(`jobs/`: 작업 관리와 실행기), 고른 위치에 저장(`save-target.ts`), 대기열, 헤더 재현(Chrome DNR / Firefox webRequestBlocking), AI 요청 처리(`mcp.ts`)
 - `src/engine` 다운로드·복호화·변환·병합 워커 (Chrome은 offscreen 문서, Firefox는 배경 페이지에서 실행)
 - `src/content` 페이지의 `<video>`·fetch/XHR·EME 관찰
 - `src/ui` 팝업·사이드 패널: `popup.ts`(연결·그리기), `media-view`·`queue-view`·`jobs-view`·`settings-view`(탭별 화면), `dom.ts`·`ctx.ts`(공용 도구·상태)

@@ -3,7 +3,7 @@
 //  - 엔진이 받은 결과(blob: URL)를 저장할 때
 // 진행 상황을 1초마다 읽고, 끝나면 작업 관리에 알린다.
 import type { DetectedMedia } from "../../shared/types";
-import { FINAL_STATES } from "../../shared/types";
+import { CANCELED_ERROR, FINAL_STATES } from "../../shared/types";
 import { api, joinPath } from "../../shared/util";
 import { addHeaderRules, hostsOf } from "../headers";
 import { moveToTarget } from "../save-target";
@@ -14,6 +14,7 @@ import { resetSpeed, trackSpeed } from "./progress";
 
 /** 받는 중인 브라우저 다운로드의 진행 상황을 읽는 간격 */
 const POLL_INTERVAL_MS = 1000;
+/** chrome.downloads가 사용자가 취소한 다운로드에 주는 중단 사유 */
 const USER_CANCELED = "USER_CANCELED";
 
 export async function findDownload(id: number): Promise<chrome.downloads.DownloadItem | undefined> {
@@ -115,7 +116,7 @@ function ensurePolling() {
 
 function onDownloadState(j: JobInternal, st?: string, err?: string) {
   if (st === "complete") finishDownload(j);
-  else if (st === "interrupted") fail(j, err === USER_CANCELED ? "canceled" : `브라우저 다운로드 중단: ${err ?? "알 수 없음"}`);
+  else if (st === "interrupted") fail(j, err === USER_CANCELED ? CANCELED_ERROR : `브라우저 다운로드 중단: ${err ?? "알 수 없음"}`);
 }
 
 function finishDownload(j: JobInternal) {

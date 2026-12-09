@@ -121,6 +121,9 @@ export const RUNNING_STATES: ReadonlySet<JobState> = new Set(["preparing", "down
 /** 아직 끝나지 않은 상태 (순서를 기다리는 queued 포함) */
 export const ACTIVE_STATES: ReadonlySet<JobState> = new Set(["queued", ...RUNNING_STATES]);
 /** 끝난 상태 */
+/** 작업이 사용자 취소로 끝났음을 알리는 오류 값 (엔진·실행기·작업 관리가 함께 쓴다) */
+export const CANCELED_ERROR = "canceled";
+
 export const FINAL_STATES: ReadonlySet<JobState> = new Set(["done", "error", "canceled"]);
 
 export interface JobInfo {

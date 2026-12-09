@@ -2,6 +2,7 @@
 import { installCloseGuard } from "./close-guard";
 import type { ContentMessage, UiRequest, UiState } from "../shared/messages";
 import type { DetectedMedia } from "../shared/types";
+import { FINAL_STATES } from "../shared/types";
 import { api } from "../shared/util";
 import { handleContentMessage, installNetworkDetector, pageMoved } from "./detector";
 import { restoreHeaderRules } from "./headers";
@@ -41,7 +42,7 @@ const ready = (async () => {
   for (const t of await api.tabs.query({}).catch(() => [] as chrome.tabs.Tab[])) notePrivateTab(t.id, t.incognito);
   // 꺼져 있는 사이 시크릿 창이 모두 닫혔으면 남은 시크릿 항목을 지운다
   await purgeIfNoPrivateWindow();
-  const activeKeys = new Set([...state.jobs.values()].filter((j) => !["done", "error", "canceled"].includes(j.state)).map((j) => j.jobId));
+  const activeKeys = new Set([...state.jobs.values()].filter((j) => !FINAL_STATES.has(j.state)).map((j) => j.jobId));
   await restoreHeaderRules(activeKeys).catch(() => {});
   refreshAllBadges();
   if (__PERSONAL__) scanOpenYouTubeTabs(api);

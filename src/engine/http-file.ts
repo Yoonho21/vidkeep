@@ -23,15 +23,15 @@ export interface HttpFileOpts {
 }
 
 /** 연결 하나로 받을 때 이 크기마다 디스크에 쓰고 지점을 알린다 */
-const SEQ_CHECKPOINT = 8 * 1024 * 1024;
+const SEQ_CHECKPOINT_BYTES = 8 * 1024 * 1024;
 
 /** 처음 확인용으로 받는 앞부분 크기 */
-const PROBE = 256 * 1024;
-const MIN_PIECE = 512 * 1024;
-const MAX_PIECE = 8 * 1024 * 1024;
+const PROBE_BYTES = 256 * 1024;
+const PIECE_MIN_BYTES = 512 * 1024;
+const PIECE_MAX_BYTES = 8 * 1024 * 1024;
 
 export function pieceSize(remaining: number, connections: number) {
-  return Math.min(MAX_PIECE, Math.max(MIN_PIECE, Math.ceil(remaining / (connections * 4))));
+  return Math.min(PIECE_MAX_BYTES, Math.max(PIECE_MIN_BYTES, Math.ceil(remaining / (connections * 4))));
 }
 
 function makeHeaders(list: HeaderList, range?: string) {
@@ -107,7 +107,7 @@ async function probe(url: string, sink: SinkFile, o: HttpFileOpts): Promise<Prob
   const ac = new AbortController();
   const sig = AbortSignal.any([o.signal, ac.signal]);
   try {
-    const res = await fetch(url, { headers: makeHeaders(o.headers, `bytes=0-${PROBE - 1}`), signal: sig, credentials: o.credentials ?? "include", cache: "no-store" });
+    const res = await fetch(url, { headers: makeHeaders(o.headers, `bytes=0-${PROBE_BYTES - 1}`), signal: sig, credentials: o.credentials ?? "include", cache: "no-store" });
     if (!res.ok) {
       res.body?.cancel().catch(() => {});
       if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 && res.status !== 416) throw new HttpError(res.status, url);
@@ -137,7 +137,7 @@ async function probe(url: string, sink: SinkFile, o: HttpFileOpts): Promise<Prob
 
 /** 확인용 앞부분 뒤의 나머지를 조각으로 나눠 동시에 받는다. prev: 지난번에 끝난 조각 (그 조각은 건너뜀) */
 async function parallelRest(url: string, sink: SinkFile, o: HttpFileOpts, conns: number, total: number, prev?: Extract<HttpCheckpoint, { mode: "parallel" }>) {
-  const start = prev?.start ?? Math.min(PROBE, total);
+  const start = prev?.start ?? Math.min(PROBE_BYTES, total);
   const size = prev?.piece ?? pieceSize(total - start, conns);
   const pieces: { offset: number; length: number }[] = [];
   for (let off = start; off < total; off += size) pieces.push({ offset: off, length: Math.min(size, total - off) });
@@ -205,7 +205,7 @@ async function sequential(url: string, sink: SinkFile, o: HttpFileOpts) {
       await pump(res, sink, sink.size, ac, 30000, (n) => {
         o.onBytes(n);
         if (total) o.onPercent((sink.size / total) * 100);
-        if (sink.persistent && sink.size - lastCp >= SEQ_CHECKPOINT) {
+        if (sink.persistent && sink.size - lastCp >= SEQ_CHECKPOINT_BYTES) {
           sink.flush();
           lastCp = sink.size;
           o.onCheckpoint?.({ mode: "seq", size: sink.size, total });

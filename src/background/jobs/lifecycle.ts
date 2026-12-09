@@ -3,7 +3,7 @@
 // 실제로 받는 일은 등록된 실행기(JobRunner)가 한다. 이 모듈은 실행기의 종류를 모른다 (runner.ts).
 // 끝날 때 할 정리(엔진 임시 파일, 헤더 규칙, 다운로드 기록)는 그 일을 맡은 모듈이 onJobFinished로 등록한다.
 import type { DetectedMedia } from "../../shared/types";
-import { FINAL_STATES, RUNNING_STATES } from "../../shared/types";
+import { CANCELED_ERROR, FINAL_STATES, RUNNING_STATES } from "../../shared/types";
 import { resolveChoice } from "../../shared/choices";
 import { changed, isPrivateTab, JobInternal, sameSpace, state } from "../store";
 import { buildFilename } from "./naming";
@@ -11,7 +11,6 @@ import { notifyFinished } from "./notify";
 import type { JobRunner, PostProcessor } from "./runner";
 
 export const ALREADY_RECORDING = "이미 녹화 중인 방송입니다. 다운로드 탭에서 진행 상황을 볼 수 있습니다.";
-const CANCELED = "canceled";
 
 // ---------- 등록 ----------
 const runners: JobRunner[] = [];
@@ -176,7 +175,7 @@ function start(j: JobInternal) {
     await runner.start(j, resolveChoice(j.src!, j.variantId)!);
   })().catch((e) => {
     const msg = String(e?.message ?? e);
-    if (msg !== CANCELED && runner?.fallback?.(j, msg)) return;
+    if (msg !== CANCELED_ERROR && runner?.fallback?.(j, msg)) return;
     fail(j, e);
   });
 }
@@ -185,7 +184,7 @@ function start(j: JobInternal) {
 export function fail(j: JobInternal, e: unknown) {
   if (FINAL_STATES.has(j.state)) return;
   const msg = String((e as any)?.message ?? e);
-  j.state = msg === CANCELED ? "canceled" : "error";
+  j.state = msg === CANCELED_ERROR ? "canceled" : "error";
   if (j.state === "error") j.error = msg;
   j.finishedAt = Date.now();
   // 이어받기 정보도 버린다 (다시 시도하면 처음부터)

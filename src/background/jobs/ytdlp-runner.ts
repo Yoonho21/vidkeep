@@ -1,7 +1,7 @@
 // 개인용 빌드: 컴패니언(yt-dlp)이 받아 다운로드 폴더(또는 고른 위치)에 바로 저장하는 실행기.
 // 생방송은 브라우저와 따로 도는 녹화기가 녹화한다 (브라우저를 닫아도 계속, 끝내면 MP4로 정리).
 import type { Variant } from "../../shared/types";
-import { ACTIVE_STATES, FINAL_STATES } from "../../shared/types";
+import { ACTIVE_STATES, CANCELED_ERROR, FINAL_STATES } from "../../shared/types";
 import { resolveChoice } from "../../shared/choices";
 import { companionCall, onCompanionEvent, type CompanionEvent } from "../companion";
 import { changed, JobInternal, state, tabMedia } from "../store";
@@ -135,11 +135,11 @@ function onCompanion(e: CompanionEvent) {
     completeJob(j);
   } else if (e.ev === "failed") {
     // 생방송: 같은 페이지에서 브라우저가 찾은 방송이 있으면 브라우저 녹화로 바꿔 바로 이어서 녹화한다
-    if (e.error !== "canceled" && j.live && switchToBrowserRecording(j, e.error)) return;
+    if (e.error !== CANCELED_ERROR && j.live && switchToBrowserRecording(j, e.error)) return;
     // 유튜브가 아닌 사이트는 브라우저 방식으로 다시 받을 수 있다고 알려 준다
     const site = j.src?.site;
     const hint =
-      e.error !== "canceled" && site && site !== "YouTube"
+      e.error !== CANCELED_ERROR && site && site !== "YouTube"
         ? needsLogin(e.error)
           ? ` (로그인이 필요해 yt-dlp로 받지 못했습니다. 브라우저 방식은 로그인 상태로 받으므로, 찾은 영상 목록에서 브라우저가 찾은 ${site} 영상으로 받아 보세요.)`
           : ` (yt-dlp로 받지 못했습니다. 찾은 영상 목록에서 브라우저가 찾은 ${site} 영상으로 다시 받아 보세요.)`

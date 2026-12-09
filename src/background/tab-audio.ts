@@ -6,7 +6,7 @@ import { api, joinPath, sanitizeFilename } from "../shared/util";
 import { offscreenCall } from "./engine-client";
 import { state } from "./store";
 
-const KEY = "tabAudio";
+const STORAGE_KEY = "tabAudio";
 const recs = new Map<number, TabAudioInfo>();
 /** 다운로드 ID → 녹음 ID (다 받으면 임시 파일을 지운다) */
 const saving = new Map<number, string>();
@@ -17,9 +17,9 @@ let loading: Promise<void> | undefined;
 function loaded() {
   loading ??= (async () => {
     try {
-      const s = (await chrome.storage.session.get(KEY)) as any;
-      for (const [t, r] of Object.entries<TabAudioInfo>(s?.[KEY]?.recs ?? {})) recs.set(Number(t), r);
-      for (const [d, id] of Object.entries<string>(s?.[KEY]?.saving ?? {})) saving.set(Number(d), id);
+      const s = (await chrome.storage.session.get(STORAGE_KEY)) as any;
+      for (const [t, r] of Object.entries<TabAudioInfo>(s?.[STORAGE_KEY]?.recs ?? {})) recs.set(Number(t), r);
+      for (const [d, id] of Object.entries<string>(s?.[STORAGE_KEY]?.saving ?? {})) saving.set(Number(d), id);
     } catch {
       /* storage.session 미지원 */
     }
@@ -28,7 +28,7 @@ function loaded() {
 }
 
 function persist() {
-  chrome.storage.session.set({ [KEY]: { recs: Object.fromEntries(recs), saving: Object.fromEntries(saving) } }).catch(() => {});
+  chrome.storage.session.set({ [STORAGE_KEY]: { recs: Object.fromEntries(recs), saving: Object.fromEntries(saving) } }).catch(() => {});
 }
 
 async function recorder(audio: TabAudioCommand): Promise<any> {
