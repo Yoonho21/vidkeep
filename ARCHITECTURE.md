@@ -184,6 +184,8 @@ flowchart LR
 
 모든 소스 파일은 첫 줄에 그 파일이 맡는 일을 한 줄 주석으로 적는다.
 
+변경 배경, 측정 결과, 원인-결과-조치는 [docs/tab-audio-and-jobs-refactor.md](docs/tab-audio-and-jobs-refactor.md)에 있다.
+
 ## 3. 현재 상태
 
 | 항목 | 상태 | 비고 |
