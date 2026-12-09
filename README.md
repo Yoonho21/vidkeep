@@ -176,6 +176,42 @@ AI 에이전트가 VidKeep을 직접 쓰게 할 수 있습니다. MCP(Model Cont
 - **AI 에이전트 연결:** 컴패니언의 로컬 통로(named pipe)는 설정에서 켰을 때만 열리고, `%LOCALAPPDATA%\VidKeep\mcp-token`의 무작위 토큰(64자)을 아는 프로그램만 붙을 수 있습니다. 에이전트는 저장 위치 묻기·AI 에이전트 연결 자체를 바꿀 수 없습니다.
 - `npm run test:safety`가 위 내용을 확인합니다.
 
+## 구조
+
+확장은 웹 페이지(content), 백그라운드, offscreen 문서(Chrome의 다운로드 엔진과 녹음기), 팝업으로 나뉜다. 개인용 빌드는 네이티브 메시징으로 컴패니언(Node)과 연결한다. 파일별 역할과 작업 실행 구조(실행기 인터페이스)는 [ARCHITECTURE.md](ARCHITECTURE.md)에 있다.
+
+```mermaid
+flowchart LR
+  subgraph Page["웹 페이지 (content)"]
+    MH["main-hook<br/>fetch·XHR·EME 엿보기"] --> ISO["isolated<br/>제목·썸네일·미디어 검사"]
+  end
+  subgraph BG["background (서비스 워커)"]
+    IDX["index<br/>메시지 라우터"]
+    DET["detector + site-rules"]
+    YT["youtube<br/>yt-dlp 확인"]
+    Q["queue"]
+    JOBS["jobs/*"]
+    ST["store"]
+    TA["tab-audio (개인용 Chrome)"]
+    MCP["mcp (개인용)"]
+    EC["engine-client"]
+  end
+  subgraph OFF["offscreen 문서 (Chrome)"]
+    EH["engine/host → worker<br/>조각 받기·OPFS·libav 합치기"]
+    REC["tab-audio 녹음기<br/>float32 WAV"]
+  end
+  UI["ui (팝업·옆 패널)"]
+  COMP["companion (Node, 개인용)<br/>yt-dlp·저장 창·녹화기·MCP 서버"]
+  ISO -->|runtime 메시지| IDX
+  UI <-->|port·메시지| IDX
+  IDX --> DET & YT & Q & JOBS & TA & MCP
+  Q --> JOBS
+  JOBS --> EC --> EH
+  TA --> EC --> REC
+  JOBS & YT & MCP -->|네이티브 메시징| COMP
+  DET & JOBS & Q --> ST
+```
+
 ## 개발
 
 ```bash
