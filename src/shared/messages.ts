@@ -23,7 +23,10 @@ export type UiRequest =
   | { type: "ui.queueMove"; qid: string; delta: number }
   | { type: "ui.queueSetVariant"; qid: string; variantId: string }
   | { type: "ui.queueClear"; incognito?: boolean }
-  | { type: "ui.queueStart"; incognito?: boolean };
+  | { type: "ui.queueStart"; incognito?: boolean }
+  /** 탭 소리 녹음 (Chrome 개인용). streamId는 팝업이 chrome.tabCapture.getMediaStreamId로 받는다 */
+  | { type: "ui.audioStart"; tabId: number; streamId: string }
+  | { type: "ui.audioStop"; tabId: number };
 
 export interface UiState {
   tabId: number;
@@ -38,7 +41,46 @@ export interface UiState {
   version: string;
   /** AI(MCP) 연결 상태 (개인용 빌드) */
   ai?: AiStatus;
+  /** 탭 소리 녹음을 쓸 수 있는 빌드인가 (Chrome 개인용) */
+  tabAudio?: boolean;
+  /** 이 탭에서 진행 중인 소리 녹음 */
+  audioRec?: TabAudioInfo;
 }
+
+export interface TabAudioInfo {
+  recId: string;
+  startedAt: number;
+  /** 브라우저가 넘겨준 실제 샘플링 레이트 (첫 소리 조각을 받은 뒤 채워짐) */
+  sampleRate?: number;
+  channels?: number;
+}
+
+/** 백그라운드 ↔ offscreen 문서의 탭 소리 녹음기 (Chrome) */
+export type TabAudioCommand =
+  | { cmd: "start"; recId: string; streamId: string }
+  | { cmd: "stop"; recId: string }
+  | { cmd: "release"; recId: string }
+  | { cmd: "list" };
+
+export interface TabAudioResult {
+  recId: string;
+  /** 결과 파일 (blob: URL). 녹음된 소리가 없으면 비어 있다 */
+  blobUrl?: string;
+  sampleRate: number;
+  channels: number;
+  frames: number;
+  /** 소리 조각의 시각이 건너뛴 횟수 (확인용. 무음을 채우지 않는다) */
+  gaps: number;
+  /** 가장 큰 샘플 절댓값. 1을 넘으면 float라 잘리지 않고 그대로 담겼다는 뜻 */
+  peak: number;
+  /** 스스로 끝난 이유 (탭 닫힘, 크기 한도 등) */
+  reason?: string;
+  error?: string;
+}
+
+export type TabAudioEvent =
+  | { ev: "format"; recId: string; sampleRate: number; channels: number }
+  | { ev: "ended"; result: TabAudioResult };
 
 export interface AiStatus {
   on: boolean;

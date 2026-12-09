@@ -21,7 +21,7 @@ export function onEngineEvent(l: Listener) {
   }
 }
 
-async function ensureOffscreen() {
+export async function ensureOffscreen() {
   const url = chrome.runtime.getURL("offscreen/offscreen.html");
   const ctx = await (chrome.runtime as any).getContexts?.({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url] });
   if (ctx?.length) return;
@@ -29,8 +29,8 @@ async function ensureOffscreen() {
     creating = chrome.offscreen
       .createDocument({
         url,
-        reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.BLOBS],
-        justification: "영상 세그먼트를 내려받고 합치는 워커를 실행합니다.",
+        reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.BLOBS, ...(__PERSONAL__ ? [chrome.offscreen.Reason.USER_MEDIA] : [])],
+        justification: __PERSONAL__ ? "영상 세그먼트를 내려받고 합치는 워커와 탭 소리 녹음기를 실행합니다." : "영상 세그먼트를 내려받고 합치는 워커를 실행합니다.",
       })
       .catch((e) => {
         if (!String(e?.message ?? e).includes("single offscreen")) throw e;

@@ -45,6 +45,9 @@ vidkeep/
 | `src/engine/opfs.ts` | OPFS 파일 쓰기·읽기(없으면 메모리) |
 | `src/engine/track-sink.ts` | 컨테이너 판별, TS→fMP4 변환(mux.js), 타임라인 보정 |
 | `src/engine/host.ts` | 워커 띄우기, 결과 blob URL, 임시 파일 정리 |
+| `src/background/tab-audio.ts` | 탭 소리 녹음(개인용 Chrome): 녹음 상태, offscreen 녹음기 호출, WAV 저장 |
+| `src/offscreen/tab-audio.ts` | 탭 소리 녹음기: tabCapture 스트림을 MediaStreamTrackProcessor로 받아 float32 WAV로 OPFS(`vka-<id>.wav`)에 기록 |
+| `src/shared/wav.ts` | 32비트 float WAV 머리말, 채널 묶기 |
 | `companion/host.mjs` | 네이티브 메시징 명령 처리(probe, download, recStart 등) |
 | `companion/recorder.mjs` | 브라우저와 따로 도는 yt-dlp 생방송 녹화기 |
 | `companion/targets.mjs` | 저장 창에서 고른 경로 기록 |
@@ -78,6 +81,7 @@ vidkeep/
 | yt-dlp 실패 시 브라우저 녹화 전환 | 구현 완료 | 시험 서버의 쿠키 필요 방송으로 검증 |
 | 녹화 시간 표시 | 구현 완료 | |
 | 같은 방송 중복 녹화 방지 | 구현 완료 | |
+| 탭 소리 녹음 (개인용 Chrome) | 1단계 구현 | e2e-tabaudio 통과(헤드리스). 실제 PC·DRM 사이트 미검증. 브라우저가 꺼질 때 복구, FLAC, Firefox(WASAPI) 미구현 |
 | yt-dlp 자동 확인(목록 밖 사이트) | 완료 | 치지직 라이브, TED 실사이트 확인 |
 | 치지직 yt-dlp 녹화 | 완료 | 480p 실녹화 확인 |
 | 라이브 30분 나눠 저장 | 보류 | 사용자 요청으로 제거. 브라우저가 꺼질 때의 손실은 녹화 복구로 대신함 |
