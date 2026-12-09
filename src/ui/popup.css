@@ -59,10 +59,12 @@ body.panel {
   width: auto;
   min-width: 0;
 }
-/* 긴 제목·경로가 있어도 가로로 밀려나지 않게 */
+/* 긴 제목·경로가 있어도 가로로 밀려나지 않게.
+   hidden을 쓰면 body가 별도 스크롤 상자가 되어 .sticky-head(헤더·탭)가
+   창이 아니라 body에 붙어 스크롤과 함께 사라진다. clip은 스크롤 상자를 만들지 않는다 */
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 button,
 input,
