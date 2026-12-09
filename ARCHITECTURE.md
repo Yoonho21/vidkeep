@@ -87,7 +87,7 @@ vidkeep/
 작업 수명 관리(`lifecycle.ts`)는 `JobRunner` 인터페이스에만 의존한다. 실행기는 `installJobs()`가 등록하고, 앞에 등록한 실행기가 먼저 작업을 맡는다(`handles`). 실행기가 끝난 뒤 정리(엔진 파일 지우기, 헤더 규칙 지우기, 브라우저 다운로드 잊기)는 `onJobFinished`·`onJobRemoved` 갈고리로 각 실행기가 직접 등록한다.
 
 - 새 받기 방식(예: 다른 외부 도구): `JobRunner`를 구현하고 `installJobs()`에 등록한다. `lifecycle.ts`는 고치지 않는다.
-- 새 후처리(예: FLAC 변환): `PostProcessor`를 구현하고 `registerPostProcessor`로 등록한다.
+- 새 후처리(예: 탭 소리 WAV 압축): `PostProcessor`를 구현하고 `registerPostProcessor`로 등록한다.
 - 새 사이트 막음 규칙: `site-rules.ts`의 `BLOCK_RULES`에 줄을 더한다.
 
 ```mermaid
@@ -195,7 +195,7 @@ flowchart LR
 | yt-dlp 실패 시 브라우저 녹화 전환 | 구현 완료 | 시험 서버의 쿠키 필요 방송으로 검증 |
 | 녹화 시간 표시 | 구현 완료 | |
 | 같은 방송 중복 녹화 방지 | 구현 완료 | |
-| 탭 소리 녹음 (개인용 Chrome) | 1단계 구현 | e2e-tabaudio 통과(헤드리스). 실제 PC·DRM 사이트 미검증. 브라우저가 꺼질 때 복구, FLAC, Firefox(WASAPI) 미구현 |
+| 탭 소리 녹음 (개인용 Chrome) | 1단계 구현 | e2e-tabaudio 통과(헤드리스). 실제 PC·DRM 사이트 미검증. 브라우저가 꺼질 때 복구, 압축 저장(FLAC은 float를 담지 못하므로 WavPack 등 검토), Firefox(WASAPI) 미구현 |
 | yt-dlp 자동 확인(목록 밖 사이트) | 완료 | 치지직 라이브, TED 실사이트 확인 |
 | 치지직 yt-dlp 녹화 | 완료 | 480p 실녹화 확인 |
 | 라이브 30분 나눠 저장 | 보류 | 사용자 요청으로 제거. 브라우저가 꺼질 때의 손실은 녹화 복구로 대신함 |
