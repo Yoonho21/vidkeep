@@ -112,11 +112,8 @@ export function queueClear(incognito = false) {
 let starting = false;
 
 /**
- * 모두 받기. 개인용 빌드에서 "저장 위치 묻기"가 켜져 있으면 폴더를 한 번만 고른다.
+ * 대기열을 모두 받기 시작한다. 개인용 빌드에서 "저장 위치 묻기"가 켜져 있으면 폴더를 한 번만 고른다.
  * 담긴 항목은 다운로드 목록(작업)으로 옮겨지고, 동시 다운로드 수 설정에 따라 차례로 받는다.
- */
-/**
- * 대기열을 모두 받기 시작한다.
  * opts.byAi: AI(MCP)가 부른 경우. 폴더 선택 창을 띄우지 않고 기본 폴더에 받는다.
  */
 export async function queueStart(opts: { byAi?: boolean; incognito?: boolean } = {}): Promise<{ started: number; failed: string[]; canceled?: boolean }> {

@@ -63,7 +63,7 @@ api.runtime.onStartup?.addListener(async () => {
 });
 api.runtime.onInstalled.addListener(async () => {
   await ready;
-  if (!(__BROWSER__ === "firefox")) chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
+  if (__BROWSER__ !== "firefox") chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
 });
 
 // ---------- 탭 수명 ----------
@@ -96,10 +96,12 @@ function countFor(tabId: number) {
   return n;
 }
 const action: typeof chrome.action = (api as any).action ?? (api as any).browserAction;
+/** 배지 배경색 (화면의 강조색과 같은 청록) */
+const BADGE_COLOR = "#0d9488";
 function setBadge(tabId: number) {
   const n = countFor(tabId);
   action.setBadgeText({ tabId, text: n ? String(n) : "" }).catch(() => {});
-  action.setBadgeBackgroundColor?.({ tabId, color: "#0d9488" })?.catch?.(() => {});
+  action.setBadgeBackgroundColor?.({ tabId, color: BADGE_COLOR })?.catch?.(() => {});
 }
 async function refreshAllBadges() {
   for (const t of await api.tabs.query({})) if (t.id != null && t.id >= 0) setBadge(t.id);
