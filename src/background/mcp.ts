@@ -1,7 +1,7 @@
 // AI(MCP) 연결: 컴패니언이 로컬 통로로 받은 AI 요청({ev:"mcp"})을 처리하고 mcpReply로 답한다 (개인용 빌드).
 // 설정의 "AI 에이전트 연결 허용"(aiControl)이 켜져 있을 때만 컴패니언이 통로를 연다.
 // AI가 시작한 다운로드는 저장 창을 띄우지 않고 기본 폴더(다운로드 폴더 아래 하위 폴더)에 받는다.
-import { choicesOf, resolveChoice } from "../shared/choices";
+import { audioChoiceId, choicesOf, resolveChoice } from "../shared/choices";
 import type { AiStatus } from "../shared/messages";
 import type { DetectedMedia, JobInfo, Settings, Variant } from "../shared/types";
 import { ACTIVE_STATES } from "../shared/types";
@@ -268,7 +268,7 @@ function chooseVariant(m: DetectedMedia, a: Record<string, any>): { v: Variant; 
   }
   if (audioOnly) {
     // 음성 형식 선택지(음성만 · M4A)가 있으면 그것, 없으면 음성 전용 화질
-    const choice = choicesOf(m).find((x) => x.id === "aud-m4a");
+    const choice = choicesOf(m).find((x) => x.id === audioChoiceId("m4a"));
     const ao = choice ? resolveChoice(m, choice.id) : m.variants.find((x) => x.audioOnly);
     return { v: ao ?? m.variants[0], audioOnly: true };
   }

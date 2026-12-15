@@ -2,6 +2,7 @@
 import { Parser as M3u8Parser } from "m3u8-parser";
 import { parse as parseMpd } from "mpd-parser";
 import type { SegmentRef, TrackPlan, Variant } from "./types";
+import { DEFAULT_VARIANT_LABEL } from "./types";
 import { safeUrl } from "./util";
 
 export interface HlsMaster {
@@ -59,7 +60,7 @@ function variantLabel(v: { width?: number; height?: number; bandwidth?: number; 
   if (p) parts.push(`${p}p`);
   if (v.bandwidth) parts.push(`${Math.round(v.bandwidth / 1000)} kbps`);
   if (v.audioLang) parts.push(v.audioLang);
-  return parts.join(" · ") || "기본";
+  return parts.join(" · ") || DEFAULT_VARIANT_LABEL;
 }
 
 function pickAudio(group: Record<string, any> | undefined, preferLang: string): { uri?: string; lang?: string } {
