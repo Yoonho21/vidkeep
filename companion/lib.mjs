@@ -9,6 +9,15 @@ const testDirEnv = (name) => (process.env[name] && path.isAbsolute(process.env[n
 
 export const STORE_DIR = testDirEnv("VIDKEEP_STORE_DIR") ?? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "VidKeep");
 
+/** 확장 설정의 하위 폴더 기본값 (src/shared/types.ts의 DEFAULT_SETTINGS.subfolder와 같게, 단위 시험이 확인) */
+export const DEFAULT_SUBFOLDER = "VidKeep";
+/** 확장 숫자 설정의 범위 [최소, 최대] (src/shared/types.ts의 SETTING_LIMITS와 같게, 단위 시험이 확인) */
+export const SETTING_LIMITS = {
+  maxConcurrent: [1, 8],
+  segmentConcurrency: [1, 12],
+  minSizeKB: [0, 100_000],
+};
+
 // ---------- 도구 찾기 ----------
 export function findExe(name) {
   const cands = [];
