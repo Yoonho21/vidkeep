@@ -1,5 +1,18 @@
 # VidKeep 개발 기록
 
+## 2026-12-15 — 문서 바로잡기, CI 추가
+
+### 구현 내역
+- `README.md`: 첫 안내의 YouTube 문장을 "공개 빌드는 지원하지 않음"으로 고쳤다(개인용 빌드는 유튜브를 받는다). e2e 시험 개수를 9개에서 11개로 고쳤다(`test/e2e-chrome.mjs`, `test/e2e-firefox.mjs`의 `scenario` 수). 저장소 밖 파일(`../분석보고서.md`)을 가리키는 줄에 그 사실을 적었다. CI 설명을 더했다.
+- `ARCHITECTURE.md`: Firefox 빌드는 Manifest V2다(`build.mjs`). 개요 문장을 고쳤다. 최종 갱신 날짜를 고쳤다.
+- `DEVLOG.md`: 기록을 날짜 역순으로 다시 놓았다. 2026-12-09 PR #1 기록을 더했다. 현재 상태 요약의 "미커밋" 줄을 고쳤다.
+- `.github/workflows/ci.yml` 신설: 푸시와 PR마다 Ubuntu에서 `npm ci`, 타입 검사, 단위 시험, 빌드 2종(공개·개인용)을 돌린다.
+
+### 기록
+- 결정 근거: `test/test-safety.mjs`는 `APPDATA`가 필요한 Windows 전용 시험이라 CI에 넣지 않았다. 브라우저 e2e는 컴패니언·ffmpeg·헤드리스 제약이 있어 넣지 않았다.
+
+---
+
 ## 2026-12-09 — 헤더·탭 고정 복구
 
 > 기록 시각: 22:50
@@ -13,6 +26,29 @@
 ### 검증
 - `npm test` 통과 (타입 검사, 단위 시험, 개인용 빌드, 안전 시험).
 - 카드 13개를 넣고 900px 스크롤한 상태에서 팝업(420px)과 옆 패널(360px) 모두 `.sticky-head` 위치가 0으로 유지되는 것을 화면 캡처로 확인했다.
+
+---
+
+## 2026-12-09 — 탭 소리 녹음 1단계, 작업 모듈 구조 정리 (PR #1)
+
+### 구현 내역
+- 탭 소리 녹음(개인용 Chrome, 32비트 float WAV): `src/background/tab-audio.ts`, `src/offscreen/tab-audio.ts`, `src/shared/wav.ts`, `test/e2e-tabaudio.mjs`.
+- `src/background/jobs.ts`(893줄)를 `src/background/jobs/` 아래 파일로 나누었다. 실행기(`JobRunner`)와 후처리기(`PostProcessor`) 인터페이스를 쓴다.
+- 이름 규칙 통일, 상수 이름, 머리 주석 정리.
+- 자세한 내용: [docs/tab-audio-and-jobs-refactor.md](docs/tab-audio-and-jobs-refactor.md).
+
+---
+
+## 2026-12-08 — Suno 음성 감지 검토
+
+### 한 일
+- 사용자 요청: Suno 라이브러리 목록의 곡을 VidKeep이 인식하게.
+- 조사 결과 Suno는 곡을 `…cloudfront.net/1/clip/<id>.m4a`에서 받아 페이지 안에서 풀어 blob으로 재생한다. 이 파일은 MP4 머리(ftyp/moov)가 없는 암호화 데이터라 그대로 받으면 열리지 않는다. `cdn1.suno.ai/<id>.mp3`는 403. 정식 다운로드(곡 메뉴 → 다운로드: M4A/MP3/WAV)는 Free 플랜 횟수 제한이 있다.
+- 곡 목록 수집·MP3 변환 항목을 만들었다가 위 이유로 되돌렸다. 보호를 풀어 받는 기능은 만들지 않는다.
+- 대신: 재생 때 잡히는 Suno 재생용 음성은 `blockedReason`으로 "받을 수 없음 + Suno 다운로드 메뉴 안내"를 보여 준다(`detector.ts`). Suno의 무음 파일(`sil-*.mp3`)·`forbidden.webm`은 DOM 감지에서 뺀다(`isolated.ts`).
+- 시험: `test/e2e-suno.mjs`(실사이트, 인터넷 필요) 통과, `npm test` 통과. `release/vidkeep-chrome`(Brave 설치본)에 개인용 빌드 복사.
+
+---
 
 ## 2026-12-06 — 생방송 녹화 안정화와 yt-dlp 연동 확대 (0.3.6~0.3.7)
 
@@ -82,17 +118,6 @@ yt-dlp 녹화기는 시도 단위 루프다. 시도마다 새 `.ts`(이름.ts, �
 
 ---
 
-## 2026-12-08 — Suno 음성 감지 검토
-
-### 한 일
-- 사용자 요청: Suno 라이브러리 목록의 곡을 VidKeep이 인식하게.
-- 조사 결과 Suno는 곡을 `…cloudfront.net/1/clip/<id>.m4a`에서 받아 페이지 안에서 풀어 blob으로 재생한다. 이 파일은 MP4 머리(ftyp/moov)가 없는 암호화 데이터라 그대로 받으면 열리지 않는다. `cdn1.suno.ai/<id>.mp3`는 403. 정식 다운로드(곡 메뉴 → 다운로드: M4A/MP3/WAV)는 Free 플랜 횟수 제한이 있다.
-- 곡 목록 수집·MP3 변환 항목을 만들었다가 위 이유로 되돌렸다. 보호를 풀어 받는 기능은 만들지 않는다.
-- 대신: 재생 때 잡히는 Suno 재생용 음성은 `blockedReason`으로 "받을 수 없음 + Suno 다운로드 메뉴 안내"를 보여 준다(`detector.ts`). Suno의 무음 파일(`sil-*.mp3`)·`forbidden.webm`은 DOM 감지에서 뺀다(`isolated.ts`).
-- 시험: `test/e2e-suno.mjs`(실사이트, 인터넷 필요) 통과, `npm test` 통과. `release/vidkeep-chrome`(Brave 설치본)에 개인용 빌드 복사.
-
----
-
 ## 현재 상태 요약
 
 | 항목 | 상태 |
@@ -100,4 +125,5 @@ yt-dlp 녹화기는 시도 단위 루프다. 시도마다 새 `.ts`(이름.ts, �
 | 확장 버전 | 0.3.8 (Brave 설치본 반영, 위 개선 포함) |
 | 컴패니언 버전 | 1.7.0 |
 | Firefox 서명 | 0.3.5, 0.3.6, 0.3.7 AMO 검토 대기. 0.3.8 미제출 |
-| 커밋 | 0.3.3 이후 변경 미커밋 |
+| 탭 소리 녹음 | 1단계 (개인용 Chrome). 남은 일은 `ARCHITECTURE.md` 3장 |
+| 커밋 | 0.3.8 변경과 PR #1이 `main`에 있음 |
