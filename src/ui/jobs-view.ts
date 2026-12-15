@@ -174,7 +174,40 @@ export function filteredJobs(jobs: JobInfo[]) {
   return list;
 }
 
-/** 목록에서 사라진 작업의 썸네일 캐시를 비운다 */
+/** 작업별로 마지막에 그린 항목. 내용이 같으면 다시 만들지 않는다 (진행 소식마다 목록 전체를 새로 만들지 않게) */
+const jobNodes = new Map<string, { key: string; node: HTMLElement }>();
+const jobIdOf = new WeakMap<Element, string>();
+
+function cachedJobItem(j: JobInfo, queuePos?: number): HTMLElement {
+  const key = JSON.stringify([j, queuePos]);
+  const c = jobNodes.get(j.jobId);
+  if (c && c.key === key) return c.node;
+  const node = jobItem(j, queuePos);
+  jobNodes.set(j.jobId, { key, node });
+  jobIdOf.set(node, j.jobId);
+  return node;
+}
+
+/**
+ * 다운로드 목록을 그린다. 바뀐 항목만 새로 만들어 바꿔 끼운다.
+ * 순서와 항목이 그대로면 목록을 다시 붙이지 않으므로, 바뀌지 않은 항목의 단추 초점도 남는다.
+ */
+export function renderJobList(container: HTMLElement, shown: JobInfo[], waitPos: Map<string, number>) {
+  const nodes = shown.map((j) => cachedJobItem(j, waitPos.get(j.jobId)));
+  const cur = [...container.children];
+  const sameOrder = cur.length === nodes.length && cur.every((n, i) => jobIdOf.get(n) === shown[i].jobId);
+  if (!sameOrder) {
+    container.replaceChildren(...nodes);
+    return;
+  }
+  cur.forEach((n, i) => {
+    if (n !== nodes[i]) n.replaceWith(nodes[i]);
+  });
+}
+
+/** 목록에서 사라진 작업의 썸네일·항목 캐시를 비운다 */
 export function pruneJobThumbs(jobs: JobInfo[]) {
-  for (const id of jobThumbs.keys()) if (!jobs.some((j) => j.jobId === id)) jobThumbs.delete(id);
+  const ids = new Set(jobs.map((j) => j.jobId));
+  for (const id of jobThumbs.keys()) if (!ids.has(id)) jobThumbs.delete(id);
+  for (const id of jobNodes.keys()) if (!ids.has(id)) jobNodes.delete(id);
 }
