@@ -29,6 +29,7 @@ export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
+export { backoffMs, isPermanentHttpError } from "./src/engine/limits";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -217,6 +218,10 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
 }
+
+// ---------- 엔진 다시 시도 기준 ----------
+check(eq([0, 1, 2, 3, 4, 5].map((n) => m.backoffMs(n, 500, 8000)), [500, 1000, 2000, 4000, 8000, 8000]), "다시 시도 기다림: 두 배씩 늘고 최대값에서 멈춤");
+check(eq([400, 403, 404, 408, 416, 429, 499, 500, 503].map(m.isPermanentHttpError), [true, true, true, false, true, false, true, false, false]), "다시 시도 안 할 상태: 408·429·5xx를 뺀 4xx");
 
 function throws(fn) {
   try {

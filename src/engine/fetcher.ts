@@ -1,6 +1,7 @@
 // 세그먼트 내려받기: 재시도, 정체 타임아웃, AES-128 복호화
 import type { ByteRange, HeaderList } from "../shared/types";
 import { sleep } from "../shared/util";
+import { backoffMs, isPermanentHttpError, SEGMENT_RETRY_BASE_MS, SEGMENT_RETRY_MAX_MS, STALL_MS } from "./limits";
 
 export class HttpError extends Error {
   constructor(public status: number, url: string) {
@@ -44,8 +45,8 @@ export async function fetchBytes(url: string, ctx: FetchCtx, range?: ByteRange):
       if (ctx.signal.aborted) throw new AbortedError();
       lastErr = e;
       // 4xx(408·429 제외)는 다시 시도해도 소용없다
-      if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) throw e;
-      await sleep(Math.min(500 * 2 ** attempt, 8000));
+      if (e instanceof HttpError && isPermanentHttpError(e.status)) throw e;
+      await sleep(backoffMs(attempt, SEGMENT_RETRY_BASE_MS, SEGMENT_RETRY_MAX_MS));
     }
   }
   throw lastErr;
@@ -64,7 +65,7 @@ async function fetchOnce(url: string, ctx: FetchCtx, range?: ByteRange): Promise
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   ctx.signal.addEventListener("abort", onAbort);
-  const stallMs = ctx.stallMs ?? 30000;
+  const stallMs = ctx.stallMs ?? STALL_MS;
   let timer = setTimeout(() => ac.abort(), stallMs);
   const bump = () => {
     clearTimeout(timer);
