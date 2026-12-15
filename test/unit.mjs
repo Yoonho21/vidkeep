@@ -29,6 +29,7 @@ export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
+export { toHistoryJob, toPublicJob } from "./src/background/store";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -216,6 +217,15 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   } catch (e) {
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
+}
+
+// ---------- 작업을 내보내는 모양 ----------
+{
+  const job = { jobId: "j1", state: "downloading", bytes: 5, createdAt: 1, src: { url: "u", headers: [["Cookie", "x"]] }, checkpoint: { mode: "seq", size: 5 }, resumeName: "vkr-j1", blobUrl: "blob:x", lastTick: 3, variantId: "v" };
+  const pub = m.toPublicJob(job);
+  check(eq(Object.keys(pub).sort(), ["bytes", "createdAt", "jobId", "state"]), "작업 내보내기: 화면에는 JobInfo 필드만", JSON.stringify(pub));
+  const hist = m.toHistoryJob(job);
+  check(!("src" in hist) && !("blobUrl" in hist) && !("lastTick" in hist) && hist.resumeName === "vkr-j1", "작업 내보내기: 기록에는 헤더(src)와 이번 실행의 임시 값이 없음", JSON.stringify(hist));
 }
 
 function throws(fn) {

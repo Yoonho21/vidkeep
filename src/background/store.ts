@@ -45,6 +45,43 @@ export interface JobInternal extends JobInfo {
   recoverPlan?: { roles: ("muxed" | "video" | "audio")[]; ext: string; audioOnly: boolean };
 }
 
+// ---------- 작업을 밖으로 내보내는 모양 ----------
+/** 화면(UI)에 보내는 작업 필드. JobInfo의 필드를 빠짐없이 적는다 (빠지면 아래 타입 검사가 실패한다) */
+const PUBLIC_JOB_KEYS = [
+  "jobId", "mediaId", "tabId", "title", "filename", "kind", "variantLabel", "state", "percent", "bytes", "speed",
+  "segmentsDone", "segmentsTotal", "live", "startedAt", "recovering", "error", "downloadId", "localPath", "targetPath",
+  "createdAt", "finishedAt", "warnings", "thumbnail", "byAi", "incognito", "interrupted",
+] as const satisfies readonly (keyof JobInfo)[];
+type MissingPublicKey = Exclude<keyof JobInfo, (typeof PUBLIC_JOB_KEYS)[number]>;
+const allPublicKeysListed: [MissingPublicKey] extends [never] ? true : MissingPublicKey = true;
+void allPublicKeysListed;
+
+/** 화면에 보내는 모양: JobInfo 필드만 (이어받기 정보·헤더 같은 내부 필드는 보내지 않는다) */
+export function toPublicJob(j: JobInternal): JobInfo {
+  const out: Record<string, unknown> = {};
+  for (const k of PUBLIC_JOB_KEYS) if (j[k] !== undefined) out[k] = j[k];
+  return out as unknown as JobInfo;
+}
+
+/** 이번 실행 안에서만 뜻이 있는 필드 (엔진 임시 파일, 속도 계산 기준, 옮기는 중 표시). 디스크에 쓰지 않는다 */
+type RuntimeOnlyKey = "blobUrl" | "opfsName" | "lastBytes" | "lastTick" | "moving";
+function withoutRuntime(j: JobInternal): Omit<JobInternal, RuntimeOnlyKey> {
+  const { blobUrl, opfsName, lastBytes, lastTick, moving, ...rest } = j;
+  return rest;
+}
+
+/** 끝난 작업 기록으로 디스크에 남기는 모양 (요청 헤더가 든 src는 뺀다) */
+export function toHistoryJob(j: JobInternal) {
+  const { src, ...rest } = withoutRuntime(j);
+  return rest;
+}
+
+/** 끝나지 않은 작업으로 디스크에 남기는 모양 (src의 헤더는 디스크에 써도 되는 것만) */
+function toUnfinishedJob(j: JobInternal) {
+  const rest = withoutRuntime(j);
+  return { ...rest, src: rest.src && safeMedia(rest.src) };
+}
+
 export interface QueueInternal extends QueueItem {
   /** 담을 당시의 미디어 정보 (탭을 닫거나 옮겨도 받을 수 있게) */
   src: DetectedMedia;
@@ -66,7 +103,7 @@ function unfinishedToKeep(jobs: JobInternal[]) {
     // yt-dlp 녹화(kind youtube)는 브라우저와 따로 이어지므로 남겨 두었다가 다시 켜면 이어 본다
     // 브라우저 녹화도 남겨 두었다가 다시 켜면 그때까지 녹화한 부분을 복구한다 (recoverPlan)
     .filter((j) => !j.incognito && (!j.live || j.kind === "youtube" || !!j.recoverPlan) && j.src && (ACTIVE_STATES.has(j.state) || (j.state === "error" && j.interrupted)))
-    .map(({ blobUrl, opfsName, lastBytes, lastTick, moving, src, ...rest }) => ({ ...rest, src: safeMedia(src!) }));
+    .map(toUnfinishedJob);
 }
 
 /** 다시 켠 뒤 이 작업을 받던 곳부터 이어받을 수 있는가 */
@@ -137,7 +174,7 @@ async function save() {
     const history = jobs
       .filter((j) => j.state === "done" && !j.incognito)
       .slice(-50)
-      .map(({ blobUrl, opfsName, src, ...rest }) => rest);
+      .map(toHistoryJob);
     await api.storage.local.set({ history, unfinished: unfinishedToKeep(jobs) });
   } catch (e) {
     console.warn("[VidKeep] 상태 저장 실패", e);
