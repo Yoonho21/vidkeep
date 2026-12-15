@@ -1,5 +1,6 @@
 // 저장 파일 이름 만들기
 import type { DetectedMedia, Variant } from "../../shared/types";
+import { isDefaultVariantLabel } from "../../shared/types";
 import { resolveChoice } from "../../shared/choices";
 import { sanitizeFilename } from "../../shared/util";
 import { JobInternal, state } from "../store";
@@ -8,12 +9,11 @@ import { JobInternal, state } from "../store";
 const TITLE_MAX = 100;
 /** 파일 이름 끝에 붙이는 화질 표시의 최대 길이 */
 const LABEL_MAX = 40;
-const DEFAULT_LABEL = "기본";
 
 export function buildFilename(m: DetectedMedia, v: Variant, audioOnly: boolean): string {
   let base = sanitizeFilename(m.title || "video", TITLE_MAX);
   if (v.audioFormat) base += " [음성]";
-  else if (m.variants.length > 1 && v.label && v.label !== DEFAULT_LABEL) base += ` [${sanitizeFilename(v.label.replace(/ · /g, " "), LABEL_MAX)}]`;
+  else if (m.variants.length > 1 && !isDefaultVariantLabel(v.label)) base += ` [${sanitizeFilename(v.label.replace(/ · /g, " "), LABEL_MAX)}]`;
   else if (audioOnly) base += " [음성]";
   return base;
 }

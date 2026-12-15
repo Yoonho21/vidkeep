@@ -209,6 +209,15 @@ export interface Settings {
   autoYtdlp: boolean;
 }
 
+/**
+ * 정보가 없는 화질(해상도·비트레이트를 모르는 것, 목록 파일이 하나뿐인 것)의 이름.
+ * 화면에 보이는 글자이면서, 파일 이름·목록에 화질 표시를 붙일지 판단하는 데도 쓴다.
+ * 작업·대기열 기록에 저장되므로 바꾸면 예전 기록과 다르게 보인다.
+ */
+export const DEFAULT_VARIANT_LABEL = "기본";
+/** 화질 이름이 알려 주는 것이 없는가 (붙여 보여 줄 필요가 없는가) */
+export const isDefaultVariantLabel = (label: string | undefined) => !label || label === DEFAULT_VARIANT_LABEL;
+
 export const DEFAULT_SETTINGS: Settings = {
   maxConcurrent: 3,
   segmentConcurrency: 6,
