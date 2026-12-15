@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MEDIA_EXTS as COMPANION_MEDIA_EXTS } from "../companion/lib.mjs";
+import { createNativeReader, MEDIA_EXTS as COMPANION_MEDIA_EXTS } from "../companion/lib.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let fails = 0;
@@ -216,6 +216,45 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   } catch (e) {
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
+}
+
+// ---------- 컴패니언 입력 읽기 (네이티브 메시징 틀) ----------
+{
+  const frame = (text) => {
+    const body = Buffer.from(text, "utf8");
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(body.length, 0);
+    return Buffer.concat([head, body]);
+  };
+  const msgs = ['{"id":1}', "", '{"t":"한글 ✓"}', JSON.stringify({ data: "x".repeat(6 * 1024 * 1024) })];
+  const stream = Buffer.concat(msgs.map(frame));
+  // 작은 메시지는 1바이트씩 나눠 와도 된다
+  const small = Buffer.concat(msgs.slice(0, 3).map(frame));
+  for (const size of [1, 3, 7]) {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s));
+    for (let i = 0; i < small.length; i += size) feed(small.subarray(i, i + size));
+    check(eq(got, msgs.slice(0, 3)), `컴패니언 입력: ${size}바이트 조각으로 나눠 와도 메시지가 그대로`, `${got.length}개`);
+  }
+  // 최대 크기보다 큰 메시지는 버리고 다음 메시지를 읽는다
+  {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s), 16);
+    feed(Buffer.concat([frame("y".repeat(40)), frame('{"id":2}')]));
+    check(eq(got, ['{"id":2}']), "컴패니언 입력: 너무 큰 메시지는 버리고 다음 것을 읽음", JSON.stringify(got));
+  }
+  for (const size of [1000, 64 * 1024, stream.length]) {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s));
+    for (let i = 0; i < stream.length; i += size) feed(stream.subarray(i, i + size));
+    check(eq(got, msgs), `컴패니언 입력: ${size}바이트 조각으로 나눠 와도 메시지가 그대로`, `${got.length}개`);
+  }
+  // 6MB 메시지를 64KB 조각으로 받아도 오래 걸리지 않는다 (조각마다 전체를 다시 이어 붙이지 않음)
+  const t0 = performance.now();
+  const feed = createNativeReader(() => {});
+  for (let n = 0; n < 20; n++) for (let i = 0; i < stream.length; i += 64 * 1024) feed(stream.subarray(i, i + 64 * 1024));
+  const ms = performance.now() - t0;
+  check(ms < 2000, "컴패니언 입력: 큰 메시지 20개를 2초 안에 읽음", `${Math.round(ms)}ms`);
 }
 
 function throws(fn) {

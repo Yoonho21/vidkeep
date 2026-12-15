@@ -9,6 +9,7 @@ import { folderDialog, saveDialog } from "./dialogs.mjs";
 import {
   childEnv,
   cleanupPartial,
+  createNativeReader,
   downloadArgs,
   downloadsDir,
   ensureDir,
@@ -52,19 +53,14 @@ function send(obj) {
   head.writeUInt32LE(body.length, 0);
   process.stdout.write(Buffer.concat([head, body]));
 }
-let buf = Buffer.alloc(0);
-process.stdin.on("data", (chunk) => {
-  buf = Buffer.concat([buf, chunk]);
-  while (buf.length >= 4) {
-    const len = buf.readUInt32LE(0);
-    if (buf.length < 4 + len) break;
-    const msg = buf.subarray(4, 4 + len).toString("utf8");
-    buf = buf.subarray(4 + len);
+process.stdin.on(
+  "data",
+  createNativeReader((msg) => {
     let req;
     try {
       req = JSON.parse(msg);
     } catch {
-      continue;
+      return;
     }
     handle(req).then(
       (result) => send({ id: req.id, ok: true, result }),
@@ -74,8 +70,8 @@ process.stdin.on("data", (chunk) => {
         send({ id: req.id, ok: false, error: String(e?.message ?? e) });
       },
     );
-  }
-});
+  }),
+);
 process.stdin.on("end", () => {
   // 브라우저가 연결을 끊으면 진행 중인 작업도 정리한다
   for (const j of jobs.values()) killTree(j.proc.pid);
