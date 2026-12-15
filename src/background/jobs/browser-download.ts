@@ -100,17 +100,20 @@ function ensurePolling() {
       pollTimer = undefined;
       return;
     }
+    let moved = false;
     for (const j of list) {
       const d = await findDownload(j.downloadId!);
       if (!d) continue;
-      if (j.kind === "http" && j.state === "downloading") {
+      if (j.kind === "http" && j.state === "downloading" && d.bytesReceived !== j.bytes) {
         trackSpeed(j, d.bytesReceived);
         j.bytes = d.bytesReceived;
         j.percent = d.totalBytes > 0 ? (d.bytesReceived / d.totalBytes) * 100 : undefined;
+        moved = true;
       }
       onDownloadState(j, d.state, d.error);
     }
-    changed();
+    // 받은 양이 그대로면 알리지 않는다 (상태가 바뀌면 onDownloadState 쪽에서 알린다)
+    if (moved) changed();
   }, POLL_INTERVAL_MS);
 }
 
