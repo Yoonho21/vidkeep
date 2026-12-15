@@ -17,11 +17,10 @@ import {
   MEDIA_EXTS,
   safeUrl,
   manifestKey,
-  splitHeaders,
   stripHlsDirectives,
   unsupportedHost,
 } from "../shared/util";
-import { addHeaderRules, hostsOf, removeHeaderRules } from "./headers";
+import { fetchText } from "./net";
 import { blockedReasonFor } from "./site-rules";
 import { changed, isPrivateTab, state, tabChildren, tabMedia } from "./store";
 
@@ -30,6 +29,10 @@ const byRequest = new Map<string, { t: number; h: HeaderList }>();
 const byUrl = new Map<string, { t: number; h: HeaderList }>();
 /** 요청 헤더를 기억해 두는 시간: 이 안에 온 응답만 그 헤더로 다시 받을 수 있다 */
 const HEADER_TTL_MS = 120_000;
+/** 오래된 요청 헤더를 지우는 최소 간격 */
+const HEADER_PRUNE_INTERVAL_MS = 30_000;
+/** 이 탭에 매니페스트(HLS/DASH)가 있으면, 이보다 작은 단일 영상 파일은 광고·미리보기로 보고 목록에 올리지 않는다 */
+const PROGRESSIVE_WITH_MANIFEST_MIN_BYTES = 20 * 1024 * 1024;
 function prune(now: number) {
   for (const [k, v] of byRequest) if (now - v.t > HEADER_TTL_MS) byRequest.delete(k);
   for (const [k, v] of byUrl) if (now - v.t > HEADER_TTL_MS) byUrl.delete(k);
@@ -48,33 +51,6 @@ function isOwnRequest(d: any): boolean {
 
 // ---------- 분석 중복 방지 ----------
 const analyzing = new Map<string, Promise<void>>();
-
-/**
- * source: headers를 잡은 요청의 주소 (Cookie는 그 사이트에만 다시 붙인다). 없으면 url
- * incognito: 시크릿 탭의 영상. 일반 프로필의 쿠키를 붙이거나 저장하지 않는다 (잡은 Cookie는 헤더 규칙이 붙임)
- */
-export async function fetchText(url: string, headers: HeaderList, source = url, incognito = false): Promise<string> {
-  const { rule, fetch: fh } = splitHeaders(headers);
-  const key = `probe-${hashString(url + Math.random())}`;
-  await addHeaderRules(key, hostsOf([url]), rule, source);
-  try {
-    const h = new Headers();
-    for (const [k, v] of fh) {
-      try {
-        h.set(k, v);
-      } catch {
-        /* 무시 */
-      }
-    }
-    const res = await fetch(url, { headers: h, credentials: incognito ? "omit" : "include", cache: "no-store", signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    if (text.length > 20_000_000) throw new Error("매니페스트가 너무 큽니다");
-    return text;
-  } finally {
-    await removeHeaderRules(key);
-  }
-}
 
 function titleFor(tabId: number, url?: string): string | undefined {
   const m = state.meta.get(tabId);
@@ -305,7 +281,7 @@ function onResponse(d: any) {
   const min = state.settings.minSizeKB * 1024;
   deliver((t) => {
     if (size != null && size < min) return;
-    if (hasManifest(t) && (size == null || size < 20 * 1024 * 1024)) return;
+    if (hasManifest(t) && (size == null || size < PROGRESSIVE_WITH_MANIFEST_MIN_BYTES)) return;
     addProgressive(t, d.url, { mime, size, headers: reqHeaders, source: "network", rangeable: hdr.get("accept-ranges") === "bytes" || !!cr });
   });
 }
@@ -320,7 +296,7 @@ export function installNetworkDetector() {
       const rec = { t: Date.now(), h };
       byRequest.set(d.requestId, rec);
       byUrl.set(d.url, rec);
-      if (d.timeStamp - lastPrune > 30_000) {
+      if (d.timeStamp - lastPrune > HEADER_PRUNE_INTERVAL_MS) {
         lastPrune = d.timeStamp;
         prune(Date.now());
       }
