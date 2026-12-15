@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeIcons } from "./scripts/icons.mjs";
-import { readPublicKey } from "./companion/chrome-key.mjs";
+import { FIREFOX_ID, readPublicKey } from "./companion/chrome-key.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -70,7 +70,7 @@ function manifest(browser) {
   const mv2 = {
     manifest_version: 2,
     ...common,
-    browser_specific_settings: { gecko: { id: "vidkeep@local.dev", strict_min_version: "142.0", data_collection_permissions: { required: ["none"] } } },
+    browser_specific_settings: { gecko: { id: FIREFOX_ID, strict_min_version: "142.0", data_collection_permissions: { required: ["none"] } } },
     background: { page: "background.html", persistent: true },
     browser_action: { default_popup: "ui/popup.html", default_icon: common.icons, default_title: "VidKeep" },
     sidebar_action: { default_panel: "ui/panel.html", default_icon: common.icons, default_title: "VidKeep", open_at_install: false },

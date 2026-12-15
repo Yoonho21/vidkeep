@@ -16,6 +16,10 @@ export const aiStatus: AiStatus = { on: false, listening: false };
 /** AI가 바꿀 수 있는 설정 (저장 위치 묻기·AI 에이전트 연결 자체는 사용자만 바꾼다) */
 const AI_SETTINGS: (keyof Settings)[] = ["subfolder", "container", "maxConcurrent", "segmentConcurrency", "preferredAudioLang", "minSizeKB", "notify"];
 
+/** list_jobs가 한 번에 돌려주는 작업 수 (기본, 최대) */
+const LIST_JOBS_DEFAULT = 20;
+const LIST_JOBS_MAX = 200;
+
 let refreshTimer: any;
 let retryTimer: any;
 /** 컴패니언에 통로를 열어 달라는 요청의 제한 시간 */
@@ -132,7 +136,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       return queueStart({ byAi: true });
     case "list_jobs": {
       const f = String(a.state || "all");
-      const limit = Math.min(200, Math.max(1, Number(a.limit) || 20));
+      const limit = Math.min(LIST_JOBS_MAX, Math.max(1, Number(a.limit) || LIST_JOBS_DEFAULT));
       const list = [...state.jobs.values()]
         .filter((j) => !j.incognito)
         .filter((j) => (f === "active" ? ACTIVE_STATES.has(j.state) : f === "done" ? j.state === "done" : f === "failed" ? j.state === "error" || j.state === "canceled" : true))

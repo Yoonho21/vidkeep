@@ -4,7 +4,7 @@ import { ACTIVE_STATES } from "../shared/types";
 import { api } from "../shared/util";
 import { ui } from "./ctx";
 import { $, call, toast } from "./dom";
-import { formatDuration } from "../shared/util";
+import { formatDuration, formatKhz } from "../shared/util";
 import { filteredJobs, jobItem, pruneJobThumbs, tickRecordingTimes } from "./jobs-view";
 import { mediaCard } from "./media-view";
 import { queueRow, queueSummary, startQueue } from "./queue-view";
@@ -136,7 +136,7 @@ function renderTabAudio() {
   const btn = $<HTMLButtonElement>("btn-tabaudio");
   if (!btn.dataset.busy) btn.textContent = rec ? "녹음 끝내기" : "녹음";
   $("ta-status").textContent = rec
-    ? `녹음 중 ${formatDuration((Date.now() - rec.startedAt) / 1000)}${rec.sampleRate ? ` · ${(rec.sampleRate / 1000).toFixed(rec.sampleRate % 1000 ? 1 : 0)} kHz ${rec.channels}채널 float` : ""}`
+    ? `녹음 중 ${formatDuration((Date.now() - rec.startedAt) / 1000)}${rec.sampleRate ? ` · ${formatKhz(rec.sampleRate)} kHz ${rec.channels}채널 float` : ""}`
     : "받을 수 없는 음원을 재생되는 소리 그대로 녹음합니다 (32비트 float WAV).";
 }
 
@@ -160,7 +160,7 @@ async function toggleTabAudio() {
     if (ui.state?.audioRec) {
       btn.textContent = "저장 중…";
       const r = await call<{ seconds: number; sampleRate: number; gaps: number; peak: number }>({ type: "ui.audioStop", tabId: ui.tabId });
-      const notes = [`${formatDuration(r.seconds)} · ${(r.sampleRate / 1000).toFixed(r.sampleRate % 1000 ? 1 : 0)} kHz`];
+      const notes = [`${formatDuration(r.seconds)} · ${formatKhz(r.sampleRate)} kHz`];
       if (r.gaps) notes.push(`소리가 끊겼을 수 있는 곳 ${r.gaps}군데`);
       if (r.peak > 1) notes.push("1을 넘는 소리도 잘리지 않고 담김");
       toast(`녹음을 저장합니다 (${notes.join(", ")}).`);

@@ -21,3 +21,11 @@ export function chromeIdFromKey(b64) {
   const hex = crypto.createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex").slice(0, 32);
   return [...hex].map((c) => String.fromCharCode("a".charCodeAt(0) + parseInt(c, 16))).join("");
 }
+
+/** 개인용 Chrome/Brave 빌드의 확장 ID (공개키에서 계산) */
+export function chromeExtensionId() {
+  return chromeIdFromKey(readPublicKey());
+}
+
+/** Firefox 빌드의 확장 ID (manifest의 browser_specific_settings.gecko.id) */
+export const FIREFOX_ID = "vidkeep@local.dev";

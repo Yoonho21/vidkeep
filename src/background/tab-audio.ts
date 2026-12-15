@@ -2,7 +2,7 @@
 // 팝업이 받은 tabCapture 스트림 ID를 offscreen 문서의 녹음기에 넘기고, 끝나면 WAV를 브라우저 다운로드로 저장한다.
 // 서비스 워커는 녹음 중에도 꺼질 수 있으므로 진행 상태를 storage.session에 둔다 (녹음기 자체는 offscreen 문서에서 계속 돈다).
 import type { TabAudioCommand, TabAudioEvent, TabAudioInfo, TabAudioResult } from "../shared/messages";
-import { api, joinPath, sanitizeFilename } from "../shared/util";
+import { api, formatKhz, joinPath, NOTIFY_ICON, sanitizeFilename } from "../shared/util";
 import { offscreenCall } from "./engine-client";
 import { state } from "./store";
 
@@ -76,7 +76,7 @@ async function save(tabId: number, r: TabAudioResult) {
   }
   const tab = await api.tabs.get(tabId).catch(() => undefined);
   const title = state.meta.get(tabId)?.title || tab?.title || "탭 소리";
-  const khz = `${(r.sampleRate / 1000).toFixed(r.sampleRate % 1000 ? 1 : 0)}kHz`;
+  const khz = `${formatKhz(r.sampleRate)}kHz`;
   const filename = joinPath(state.settings.subfolder, `${sanitizeFilename(title, 100)} (탭 소리 ${khz} float).wav`);
   const id = await api.downloads.download({ url: r.blobUrl, filename, conflictAction: "uniquify", saveAs: state.settings.saveAs });
   saving.set(id, r.recId);
@@ -113,7 +113,7 @@ async function onRecorderEvent(e: TabAudioEvent) {
 
 function notify(title: string, message: string) {
   try {
-    api.notifications?.create({ type: "basic", iconUrl: api.runtime.getURL("icons/128.png"), title, message: message || title });
+    api.notifications?.create({ type: "basic", iconUrl: api.runtime.getURL(NOTIFY_ICON), title, message: message || title });
   } catch {
     /* 알림 권한 없음 */
   }

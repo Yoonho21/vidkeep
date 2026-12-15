@@ -218,6 +218,9 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   }
 }
 
+// ---------- 표본 주파수 표시 ----------
+check(m.formatKhz(48000) === "48" && m.formatKhz(44100) === "44.1", "표본 주파수: 48000 → 48, 44100 → 44.1");
+
 function throws(fn) {
   try {
     fn();

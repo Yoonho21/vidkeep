@@ -78,6 +78,8 @@ const MIME_EXT: [RegExp, string][] = [
   [/3gpp/i, "3gp"],
   [/avi|msvideo/i, "avi"],
 ];
+/** 음성 파일 확장자 (영상인지 음성인지 MIME으로 알 수 없을 때) */
+export const AUDIO_EXTS = new Set(["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"]);
 export const MEDIA_EXTS = new Set(["mp4", "m4v", "webm", "mkv", "mov", "flv", "m4a", "mp3", "ogg", "oga", "ogv", "opus", "wav", "flac", "3gp", "avi", "aac", "ts", "mts", "m2ts"]);
 const SEGMENT_EXTS = /\.(ts|m4s|m2ts|cmfv|cmfa|aac)$/i;
 
@@ -167,4 +169,12 @@ export function formatDuration(s?: number): string {
 
 export function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** 알림에 쓰는 아이콘 (확장 안 경로) */
+export const NOTIFY_ICON = "icons/128.png";
+
+/** 표본 주파수를 kHz 숫자 글자로: 48000 → "48", 44100 → "44.1" */
+export function formatKhz(sampleRate: number): string {
+  return (sampleRate / 1000).toFixed(sampleRate % 1000 ? 1 : 0);
 }

@@ -8,6 +8,7 @@ import type { TabMeta } from "./store";
 import { parseDash, parseHls, isHlsText, isMpdText } from "../shared/manifest";
 import {
   api,
+  AUDIO_EXTS,
   extFromMime,
   extFromUrl,
   hashString,
@@ -94,8 +95,7 @@ function upsert(m: DetectedMedia) {
   changed(m.tabId);
 }
 
-/** HLS/DASH 매니페스트를 받아 분석한 뒤 목록에 올린다 */
-/** 형식(HLS/DASH)은 주소가 아니라 받은 내용으로 판정한다 */
+/** HLS/DASH 매니페스트를 받아 분석한 뒤 목록에 올린다. 형식(HLS/DASH)은 주소가 아니라 받은 내용으로 판정한다 */
 export function analyzeManifest(tabId: number, url: string, headers: HeaderList, pageUrl?: string, source: DetectedMedia["source"] = "network") {
   // 생방송 갱신용 값은 떼고 같은 목록 파일로 본다
   url = stripHlsDirectives(url);
@@ -208,7 +208,7 @@ function addProgressive(tabId: number, url: string, opts: { mime?: string; size?
   const id = `p-${hashString(clean.href)}`;
   const map = tabMedia(tabId);
   const prev = map.get(id);
-  const audio = /^audio\//i.test(opts.mime || "") || ["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"].includes(ext);
+  const audio = /^audio\//i.test(opts.mime || "") || AUDIO_EXTS.has(ext);
   const v: Variant = { id: "file", label: audio ? "음성 파일" : "원본 파일", video: clean.href };
   upsert({
     id,

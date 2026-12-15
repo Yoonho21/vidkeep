@@ -19,11 +19,20 @@ interface Page {
   url: string;
 }
 const pageOf = (raw?: string): Page | undefined => (raw ? ytdlpPage(raw) : undefined);
+/** sites.mjs가 유튜브 페이지 id 앞에 붙이는 말 ("youtube-<영상 번호>") */
+const YOUTUBE_ID_PREFIX = "youtube-";
+const youtubeIdOf = (pageId: string) => pageId.slice(YOUTUBE_ID_PREFIX.length);
+/** yt-dlp에 화질 목록을 묻는 요청의 제한 시간 */
+const INFO_TIMEOUT_MS = 90_000;
+/** 실패 안내에 넣는 yt-dlp 오류 문구의 최대 길이 */
+const ERROR_SNIPPET_MAX = 160;
+/** 자동 확인 결과를 기억하는 페이지 수 (넘으면 오래된 것부터 지운다) */
+const PROBE_CACHE_MAX = 300;
 
 /** 유튜브 영상 ID (다른 곳에서 쓰는 용도) */
 export function ytVideoId(raw?: string): string | undefined {
   const p = pageOf(raw);
-  return p?.site.key === "youtube" ? p.id.slice("youtube-".length) : undefined;
+  return p?.site.key === "youtube" ? youtubeIdOf(p.id) : undefined;
 }
 
 interface YtInfo {
@@ -38,7 +47,7 @@ interface YtInfo {
 }
 
 const inflight = new Map<string, Promise<void>>();
-const mediaId = (p: Page) => (p.site.key === "youtube" ? `yt-${p.id.slice("youtube-".length)}` : `ytd-${p.id}`);
+const mediaId = (p: Page) => (p.site.key === "youtube" ? `yt-${youtubeIdOf(p.id)}` : `ytd-${p.id}`);
 /** 영상이 없는 글(사진만 있는 게시물 등): 항목을 조용히 지운다 */
 const NO_VIDEO = /no video|unsupported url|no media|there'?s no video|not a video|does not contain|no formats/i;
 
@@ -58,7 +67,7 @@ export function detectYouTube(tabId: number, pageUrl?: string, tabTitle?: string
   const prev = map.get(id);
   const key = `${tabId}|${id}`;
   if (prev && (prev.variants.length || inflight.has(key))) return;
-  const vid = isYt ? page.id.slice("youtube-".length) : "";
+  const vid = isYt ? youtubeIdOf(page.id) : "";
   const base: DetectedMedia = {
     id,
     tabId,
@@ -79,7 +88,7 @@ export function detectYouTube(tabId: number, pageUrl?: string, tabTitle?: string
   map.set(id, base);
   changed(tabId);
 
-  const p = companionCall<YtInfo>("info", { url: page.url }, 90_000)
+  const p = companionCall<YtInfo>("info", { url: page.url }, INFO_TIMEOUT_MS)
     .then((info) => {
       const cur = tabMedia(tabId).get(id);
       if (!cur) return;
@@ -96,7 +105,7 @@ export function detectYouTube(tabId: number, pageUrl?: string, tabTitle?: string
         return;
       }
       cur.preferred = false;
-      cur.blockedReason = isYt ? msg : `yt-dlp로 정보를 가져오지 못했습니다. 아래 브라우저가 찾은 영상으로 받으세요. (${msg.slice(0, 160)})`;
+      cur.blockedReason = isYt ? msg : `yt-dlp로 정보를 가져오지 못했습니다. 아래 브라우저가 찾은 영상으로 받으세요. (${msg.slice(0, ERROR_SNIPPET_MAX)})`;
     })
     .finally(() => {
       inflight.delete(key);
@@ -138,7 +147,7 @@ const siteMisses = new Map<string, number>();
 const SITE_MISS_LIMIT = 3;
 /** yt-dlp가 이 페이지를 받을 수 있는지 묻는 요청의 제한 시간 */
 const PROBE_TIMEOUT_MS = 60_000;
-const siteOf = (u: string) => {
+const hostOf = (u: string) => {
   try {
     return new URL(u).hostname.toLowerCase();
   } catch {
@@ -169,7 +178,7 @@ export function autoProbe(tabId: number) {
   const key = pageKey(pageUrl);
   const id = `ytd-auto-${hashString(key)}`;
   if (map.has(id)) return;
-  const site = siteOf(key);
+  const site = hostOf(key);
   let p = probes.get(key);
   if (!p) {
     if ((siteMisses.get(site) ?? 0) >= SITE_MISS_LIMIT) return;
@@ -184,7 +193,7 @@ export function autoProbe(tabId: number) {
     );
     probes.set(key, p);
     // 기억하는 페이지 수를 제한한다 (오래된 것부터 지움)
-    if (probes.size > 300) probes.delete(probes.keys().next().value!);
+    if (probes.size > PROBE_CACHE_MAX) probes.delete(probes.keys().next().value!);
   }
   p.then((r) => {
     if (!r?.supported || r.error) return; // 받을 수 없는 사이트, 로그인이 필요한 영상 등: 브라우저 방식만

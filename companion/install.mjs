@@ -7,10 +7,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromeIdFromKey, readPublicKey } from "./chrome-key.mjs";
+import { chromeExtensionId, FIREFOX_ID } from "./chrome-key.mjs";
 
 const NAME = "com.vidkeep.ytdlp";
-const FIREFOX_ID = "vidkeep@local.dev";
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const uninstall = process.argv.includes("--uninstall");
 
@@ -36,7 +35,7 @@ if (uninstall) {
 const cmdPath = path.join(dir, "vidkeep-host.cmd");
 fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "%~dp0host.mjs" %*\r\n`);
 
-const chromeId = chromeIdFromKey(readPublicKey());
+const chromeId = chromeExtensionId();
 const manDir = path.join(dir, "manifests");
 fs.mkdirSync(manDir, { recursive: true });
 const base = { name: NAME, description: "VidKeep companion (yt-dlp)", path: cmdPath, type: "stdio" };
