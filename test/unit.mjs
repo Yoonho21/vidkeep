@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MEDIA_EXTS as COMPANION_MEDIA_EXTS } from "../companion/lib.mjs";
+import { DEFAULT_SUBFOLDER as COMPANION_DEFAULT_SUBFOLDER, MEDIA_EXTS as COMPANION_MEDIA_EXTS, SETTING_LIMITS as COMPANION_SETTING_LIMITS } from "../companion/lib.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let fails = 0;
@@ -29,6 +29,7 @@ export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
+export { DEFAULT_SETTINGS, SETTING_LIMITS } from "./src/shared/types";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -181,6 +182,8 @@ check(m.ytVideoId("https://evil.com/watch?v=jNQXAC9IVRw") === undefined && m.ytV
 
 // 확장과 컴패니언의 영상 형식 목록은 같아야 한다 (다르면 받은 파일을 열거나 옮기지 못함)
 check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 형식 목록: 확장(util.ts) = 컴패니언(lib.mjs)");
+check(eq(m.SETTING_LIMITS, COMPANION_SETTING_LIMITS), "설정 범위: 확장(types.ts) = 컴패니언(lib.mjs)");
+check(m.DEFAULT_SETTINGS.subfolder === COMPANION_DEFAULT_SUBFOLDER, "하위 폴더 기본값: 확장(types.ts) = 컴패니언(lib.mjs)");
 
 // ---------- 사이트별 받을 수 없음 규칙 ----------
 {

@@ -1,7 +1,7 @@
 // 다운로드 엔진 워커: 작업 계획(JobPlan)을 받아 세그먼트를 병렬로 받고, 기록하고, 합친다.
 import type { WorkerIn, WorkerOut } from "../shared/messages";
 import type { HttpCheckpoint, JobPlan, JobState, SegmentRef, TrackPlan } from "../shared/types";
-import { CANCELED_ERROR } from "../shared/types";
+import { CANCELED_ERROR, SETTING_LIMITS } from "../shared/types";
 import { parseHlsMediaText } from "../shared/manifest";
 import { sleep } from "../shared/util";
 import { AbortedError, decryptAes128, fetchBytes, FetchCtx, HttpError, ivBytes } from "./fetcher";
@@ -102,7 +102,7 @@ async function downloadTrack(plan: JobPlan, track: TrackPlan, sink: TrackSink, p
   let skipped = 0;
   // 녹화 중에는 몇 초마다 디스크에 확실히 써 둔다 (브라우저가 갑자기 꺼져도 다시 켤 때 복구할 수 있게)
   let lastFlush = Date.now();
-  const conc = Math.max(1, Math.min(16, plan.segmentConcurrency));
+  const conc = Math.max(1, Math.min(SETTING_LIMITS.segmentConcurrency[1], plan.segmentConcurrency));
   // 조각이 1~10MB 정도라 미리 받아 두는 양을 32개로 묶어 메모리를 제한한다
   const lookahead = Math.min(32, conc * 3);
 

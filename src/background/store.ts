@@ -3,7 +3,7 @@
 // 쿠키가 들어 있을 수 있는 헤더는 storage.local(디스크)에 절대 쓰지 않는다.
 // 시크릿 창의 작업·대기열은 일반 창 목록과 나누고, 디스크에 쓰지 않으며, 시크릿 창을 모두 닫으면 지운다.
 import type { DetectedMedia, HttpCheckpoint, JobInfo, QueueItem, Settings } from "../shared/types";
-import { ACTIVE_STATES, DEFAULT_SETTINGS } from "../shared/types";
+import { ACTIVE_STATES, DEFAULT_SETTINGS, SETTING_LIMITS } from "../shared/types";
 import { api } from "../shared/util";
 
 export interface TabMeta {
@@ -210,9 +210,10 @@ export async function restore() {
 
 export async function setSettings(patch: Partial<Settings>) {
   const s = { ...state.settings, ...patch };
-  s.maxConcurrent = clampInt(s.maxConcurrent, 1, 8, 3);
-  s.segmentConcurrency = clampInt(s.segmentConcurrency, 1, 12, 6);
-  s.minSizeKB = clampInt(s.minSizeKB, 0, 100000, 300);
+  for (const key of Object.keys(SETTING_LIMITS) as (keyof typeof SETTING_LIMITS)[]) {
+    const [lo, hi] = SETTING_LIMITS[key];
+    s[key] = clampInt(s[key], lo, hi, DEFAULT_SETTINGS[key]);
+  }
   s.aiControl = !!s.aiControl;
   s.autoYtdlp = !!s.autoYtdlp;
   state.settings = s;
