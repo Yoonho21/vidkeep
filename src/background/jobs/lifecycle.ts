@@ -180,6 +180,48 @@ function start(j: JobInternal) {
   });
 }
 
+// ---------- 필드 초기화 ----------
+/** 이어받기·복구 정보를 버린다 (끝난 작업은 이어받거나 복구하지 않는다) */
+function clearResumeInfo(j: JobInternal) {
+  j.resumeName = j.checkpoint = j.resuming = undefined;
+  j.recovering = j.recoverPlan = undefined;
+}
+
+/**
+ * 처음부터 다시 받을 때 비우는 필드: 진행 상황, 결과, 이어받기 정보, 이번 실행의 임시 값.
+ * JobInternal에 받기 중에 바뀌는 필드를 더하면 여기에도 더한다.
+ */
+const RETRY_RESET = {
+  state: "queued",
+  bytes: 0,
+  percent: undefined,
+  speed: undefined,
+  segmentsDone: 0,
+  segmentsTotal: undefined,
+  error: undefined,
+  warnings: undefined,
+  downloadId: undefined,
+  localPath: undefined,
+  startedAt: undefined,
+  finishedAt: undefined,
+  interrupted: undefined,
+  // 이어받기·복구
+  resumeName: undefined,
+  checkpoint: undefined,
+  resuming: undefined,
+  recovering: undefined,
+  recoverPlan: undefined,
+  ytBase: undefined,
+  ytSubfolder: undefined,
+  // 이번 실행의 임시 값
+  opfsName: undefined,
+  blobUrl: undefined,
+  ext: undefined,
+  lastBytes: 0,
+  lastTick: undefined,
+  moving: undefined,
+} as const satisfies Partial<JobInternal>;
+
 // ---------- 끝내기 ----------
 export function fail(j: JobInternal, e: unknown) {
   if (FINAL_STATES.has(j.state)) return;
@@ -188,8 +230,7 @@ export function fail(j: JobInternal, e: unknown) {
   if (j.state === "error") j.error = msg;
   j.finishedAt = Date.now();
   // 이어받기 정보도 버린다 (다시 시도하면 처음부터)
-  j.resumeName = j.checkpoint = j.resuming = undefined;
-  j.recovering = j.recoverPlan = undefined;
+  clearResumeInfo(j);
   runFinishedHooks(j);
   notifyFinished(j);
   changed();
@@ -226,8 +267,7 @@ function markDone(j: JobInternal) {
   j.state = "done";
   j.percent = 100;
   j.finishedAt = Date.now();
-  j.resumeName = j.checkpoint = undefined;
-  j.recovering = j.recoverPlan = undefined;
+  clearResumeInfo(j);
   runFinishedHooks(j);
   notifyFinished(j);
   changed();
@@ -281,29 +321,7 @@ export function retryJob(jobId: string) {
   if (!j || !j.src) throw new Error("다시 시도할 정보가 없습니다 (브라우저를 다시 시작한 경우 페이지에서 새로 감지해 주세요).");
   if (j.interrupted === "resume") return resumeJob(j);
   if (j.interrupted) discardPartial(j);
-  const copy: JobInternal = {
-    ...j,
-    jobId: newJobId(),
-    state: "queued",
-    bytes: 0,
-    percent: undefined,
-    speed: undefined,
-    error: undefined,
-    warnings: undefined,
-    downloadId: undefined,
-    localPath: undefined,
-    moving: undefined,
-    finishedAt: undefined,
-    createdAt: Date.now(),
-    segmentsDone: 0,
-    lastBytes: 0,
-    interrupted: undefined,
-    resumeName: undefined,
-    checkpoint: undefined,
-    resuming: undefined,
-    ytBase: undefined,
-    ytSubfolder: undefined,
-  };
+  const copy: JobInternal = { ...j, ...RETRY_RESET, jobId: newJobId(), createdAt: Date.now() };
   state.jobs.delete(jobId);
   state.jobs.set(copy.jobId, copy);
   changed();
