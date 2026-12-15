@@ -1,14 +1,14 @@
 // AI(MCP) 연결: 컴패니언이 로컬 통로로 받은 AI 요청({ev:"mcp"})을 처리하고 mcpReply로 답한다 (개인용 빌드).
 // 설정의 "AI 에이전트 연결 허용"(aiControl)이 켜져 있을 때만 컴패니언이 통로를 연다.
 // AI가 시작한 다운로드는 저장 창을 띄우지 않고 기본 폴더(다운로드 폴더 아래 하위 폴더)에 받는다.
-import { choicesOf, resolveChoice } from "../shared/choices";
+import { bestAtOrBelow, choicesOf, resolveChoice } from "../shared/choices";
 import type { AiStatus } from "../shared/messages";
 import type { DetectedMedia, JobInfo, Settings, Variant } from "../shared/types";
 import { ACTIVE_STATES } from "../shared/types";
-import { api, safeUrl } from "../shared/util";
+import { api, etaSeconds, safeUrl } from "../shared/util";
 import { companionCall, onCompanionEvent } from "./companion";
-import { cancelJob, clearFinished, enqueue, removeJob, retryJob, stopLive } from "./jobs";
-import { findQueued, queueAdd, queueClear, queueMove, queueRemove, queueSetVariant, queueStart, queueView } from "./queue";
+import { assertDownloadable, cancelJob, clearFinished, enqueue, removeJob, retryJob, stopLive } from "./jobs";
+import { findQueueItem, findQueued, queueAdd, queueClear, queueMove, queueRemove, queueSetVariant, queueStart, queueView } from "./queue";
 import { changed, clearTab, setSettings, state, tabMedia } from "./store";
 
 export const aiStatus: AiStatus = { on: false, listening: false };
@@ -188,7 +188,7 @@ function publicJobId(v: unknown): string {
   return j.jobId;
 }
 function publicQid(v: unknown): string {
-  const q = state.queue.find((x) => x.qid === str(v, "qid"));
+  const q = findQueueItem(str(v, "qid"));
   if (!q || q.incognito) throw new Error("대기열 항목을 찾을 수 없습니다. queue_list로 qid를 확인하세요.");
   return q.qid;
 }
@@ -253,8 +253,7 @@ function findMedia(tabId: number, mediaId: unknown): DetectedMedia {
   if (!list.length) throw new Error("이 탭에서 찾은 영상이 없습니다. 페이지에서 영상을 재생하거나 rescan_tab을 쓴 뒤 다시 확인하세요.");
   const m = mediaId ? tabMedia(tabId).get(String(mediaId)) : list.find((x) => !x.drm && !x.blockedReason);
   if (!m) throw new Error(mediaId ? "그 영상을 찾을 수 없습니다. list_media로 mediaId를 확인하세요." : "받을 수 있는 영상이 없습니다 (DRM 등).");
-  if (m.drm) throw new Error(m.drmReason ?? "DRM으로 보호된 영상은 받을 수 없습니다.");
-  if (m.blockedReason) throw new Error(m.blockedReason);
+  assertDownloadable(m);
   return m;
 }
 
@@ -275,10 +274,8 @@ function chooseVariant(m: DetectedMedia, a: Record<string, any>): { v: Variant; 
   const video = m.variants.filter((x) => !x.audioOnly);
   const max = Number(a.maxHeight) || 0;
   if (max > 0) {
-    const fit = video.filter((x) => (x.height ?? 0) > 0 && x.height! <= max).sort((x, y) => y.height! - x.height! || (y.bandwidth ?? 0) - (x.bandwidth ?? 0));
-    if (fit[0]) return { v: fit[0], audioOnly: false };
-    const low = video.filter((x) => (x.height ?? 0) > 0).sort((x, y) => x.height! - y.height!);
-    if (low[0]) return { v: low[0], audioOnly: false };
+    const v = bestAtOrBelow(m.variants, max);
+    if (v) return { v, audioOnly: false };
   }
   return { v: video[0] ?? m.variants[0], audioOnly: false };
 }
@@ -307,8 +304,8 @@ async function jobView(j: JobInfo) {
     path = d?.filename || undefined;
   }
   const pct = j.percent != null ? Math.round(j.percent * 10) / 10 : undefined;
-  let etaSec: number | undefined;
-  if (j.state === "downloading" && pct && pct > 0.5 && pct < 100 && j.speed && j.bytes && !j.live) etaSec = Math.round((j.bytes / (pct / 100) - j.bytes) / j.speed);
+  const eta = etaSeconds({ ...j, percent: pct });
+  const etaSec = eta == null ? undefined : Math.round(eta);
   return {
     jobId: j.jobId,
     title: j.title,

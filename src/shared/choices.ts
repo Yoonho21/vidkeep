@@ -40,3 +40,14 @@ export function resolveChoice(m: DetectedMedia, id: string | undefined): Variant
   }
   return m.variants[0];
 }
+
+/**
+ * 영상 화질 중 높이가 maxHeight 이하인 것 가운데 가장 좋은 것 (같은 높이면 비트레이트가 높은 것).
+ * 그런 화질이 없으면 높이를 아는 가장 낮은 화질. 높이를 아는 영상 화질이 없으면 없음.
+ */
+export function bestAtOrBelow(variants: Variant[], maxHeight: number): Variant | undefined {
+  const known = variants.filter((x) => !x.audioOnly && (x.height ?? 0) > 0);
+  const fit = known.filter((x) => x.height! <= maxHeight).sort((x, y) => y.height! - x.height! || (y.bandwidth ?? 0) - (x.bandwidth ?? 0));
+  if (fit[0]) return fit[0];
+  return known.sort((x, y) => x.height! - y.height!)[0];
+}

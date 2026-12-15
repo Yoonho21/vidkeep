@@ -18,6 +18,11 @@ export function queueView(incognito = false): QueueItem[] {
   return state.queue.filter((q) => sameSpace(q, incognito)).map(({ src, ...q }) => q);
 }
 
+/** 대기열 항목 (qid로) */
+export function findQueueItem(qid: string) {
+  return state.queue.find((q) => q.qid === qid);
+}
+
 export function findQueued(tabId: number, mediaId: string) {
   return state.queue.find((q) => q.tabId === tabId && q.mediaId === mediaId);
 }

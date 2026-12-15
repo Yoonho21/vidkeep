@@ -26,7 +26,7 @@ export * from "./src/shared/manifest";
 export * from "./src/shared/util";
 export { siteOf } from "./src/background/headers";
 export { ytVideoId } from "./src/background/youtube";
-export { choicesOf, resolveChoice } from "./src/shared/choices";
+export { bestAtOrBelow, choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
 `;
@@ -216,6 +216,26 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   } catch (e) {
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
+}
+
+// ---------- 화질 고르기, 남은 시간 어림 ----------
+{
+  const vs = [
+    { id: "a", label: "음성", audioOnly: true },
+    { id: "u", label: "모름" },
+    { id: "360", label: "360p", height: 360 },
+    { id: "720lo", label: "720p", height: 720, bandwidth: 1000 },
+    { id: "720hi", label: "720p", height: 720, bandwidth: 2000 },
+    { id: "1080", label: "1080p", height: 1080 },
+  ];
+  check(m.bestAtOrBelow(vs, 800)?.id === "720hi", "화질 고르기: 높이 이하 중 가장 좋은 것 (같은 높이면 비트레이트 높은 것)");
+  check(m.bestAtOrBelow(vs, Infinity)?.id === "1080", "화질 고르기: 제한이 없으면 가장 높은 것");
+  check(m.bestAtOrBelow(vs, 240)?.id === "360", "화질 고르기: 맞는 것이 없으면 가장 낮은 것");
+  check(m.bestAtOrBelow([vs[0], vs[1]], 720) === undefined, "화질 고르기: 높이를 아는 영상이 없으면 없음");
+  const job = { state: "downloading", percent: 25, bytes: 100, speed: 10 };
+  check(m.estimatedTotalBytes(job) === 400 && m.etaSeconds(job) === 30, "남은 시간: 25%에 100바이트, 초당 10바이트면 30초");
+  check(m.etaSeconds({ ...job, percent: 0.4 }) === undefined, "남은 시간: 진행률이 너무 낮으면 어림하지 않음");
+  check(m.etaSeconds({ ...job, live: true }) === undefined && m.etaSeconds({ ...job, state: "muxing" }) === undefined, "남은 시간: 생방송·받는 중이 아니면 없음");
 }
 
 function throws(fn) {
