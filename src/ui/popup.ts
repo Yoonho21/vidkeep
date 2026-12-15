@@ -5,7 +5,7 @@ import { api } from "../shared/util";
 import { ui } from "./ctx";
 import { $, call, toast } from "./dom";
 import { formatDuration } from "../shared/util";
-import { filteredJobs, jobItem, pruneJobThumbs, tickRecordingTimes } from "./jobs-view";
+import { filteredJobs, pruneJobThumbs, renderJobList, tickRecordingTimes } from "./jobs-view";
 import { mediaCard } from "./media-view";
 import { queueRow, queueSummary, startQueue } from "./queue-view";
 import { aiCommand, aiCopiedMessage, fillSettings, renderAi } from "./settings-view";
@@ -96,7 +96,7 @@ function render() {
       .map((j, i) => [j.jobId, i + 1] as const),
   );
   pruneJobThumbs(jobs);
-  $("jobs").replaceChildren(...shown.map((j) => jobItem(j, waitPos.get(j.jobId))));
+  renderJobList($("jobs"), shown, waitPos);
   const activeN = jobs.filter((j) => ACTIVE_STATES.has(j.state)).length;
   $("job-count").textContent = activeN ? `${activeN}↓` : jobs.length ? String(jobs.length) : "";
   const je = $("jobs-empty");
