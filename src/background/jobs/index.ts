@@ -12,6 +12,7 @@ import { installYtdlpRunner, ytdlpRunner } from "./ytdlp-runner";
 
 export {
   ALREADY_RECORDING,
+  assertDownloadable,
   cancelJob,
   clearFinished,
   enqueue,
