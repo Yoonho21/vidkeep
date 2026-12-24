@@ -218,6 +218,18 @@ export const DEFAULT_VARIANT_LABEL = "기본";
 /** 화질 이름이 알려 주는 것이 없는가 (붙여 보여 줄 필요가 없는가) */
 export const isDefaultVariantLabel = (label: string | undefined) => !label || label === DEFAULT_VARIANT_LABEL;
 
+/**
+ * 숫자 설정의 허용 범위 [최소, 최대]. 저장할 때 이 범위로 자르고, 설정 화면 입력 칸도 이 범위를 쓴다.
+ * 컴패니언(companion/lib.mjs의 SETTING_LIMITS)의 MCP 도구 설명과 같아야 한다 (단위 시험이 확인).
+ */
+export const SETTING_LIMITS = {
+  maxConcurrent: [1, 8],
+  segmentConcurrency: [1, 12],
+  minSizeKB: [0, 100_000],
+} as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>;
+/** 하위 폴더 이름의 최대 길이 (AI가 바꿀 때) */
+export const SUBFOLDER_MAX_LENGTH = 100;
+
 export const DEFAULT_SETTINGS: Settings = {
   maxConcurrent: 3,
   segmentConcurrency: 6,

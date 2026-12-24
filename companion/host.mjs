@@ -10,6 +10,7 @@ import {
   childEnv,
   cleanupPartial,
   createNativeReader,
+  DEFAULT_SUBFOLDER,
   downloadArgs,
   downloadsDir,
   ensureDir,
@@ -130,7 +131,7 @@ async function pickFolder({ count, private: priv }) {
     rememberFolder(TEST_PICK, { last: false, temp: !!priv });
     return { path: TEST_PICK };
   }
-  const dir = startDir(path.join(downloadsDir(), "VidKeep"));
+  const dir = startDir(path.join(downloadsDir(), DEFAULT_SUBFOLDER));
   ensureDir(dir);
   picking = true;
   try {
@@ -154,7 +155,7 @@ async function pickSave({ name, ext, private: priv }) {
     return { path: chosen };
   }
   const label = EXT_LABEL[e] || `${e.toUpperCase()} 파일`;
-  const dir = startDir(path.join(downloadsDir(), "VidKeep"));
+  const dir = startDir(path.join(downloadsDir(), DEFAULT_SUBFOLDER));
   picking = true;
   try {
     const picked = await saveDialog({ VK_TITLE: "VidKeep - 저장 위치 선택", VK_DIR: dir, VK_NAME: `${safeName(name)}.${e}`, VK_FILTER: `${label} (*.${e})|*.${e}`, VK_EXT: e }, priv ? undefined : log);
@@ -385,7 +386,7 @@ function infoOf(j) {
 }
 
 function download(req) {
-  const { jobId, url, height, audioOnly, audioFormat, container = "mp4", subfolder = "VidKeep", filename, target, unique, private: priv, resumeBase } = req;
+  const { jobId, url, height, audioOnly, audioFormat, container = "mp4", subfolder = DEFAULT_SUBFOLDER, filename, target, unique, private: priv, resumeBase } = req;
   const extra = checkPage(url, req.auto);
   if (jobs.has(jobId)) throw new Error("이미 진행 중인 작업입니다.");
   const kind = target ? chosenTarget(target) : undefined;
@@ -475,7 +476,7 @@ function launchDetached(exe, args) {
 }
 
 async function recStart(req) {
-  const { jobId, url, height, audioOnly, container = "mp4", subfolder = "VidKeep", filename, target, unique, private: priv, auto } = req;
+  const { jobId, url, height, audioOnly, container = "mp4", subfolder = DEFAULT_SUBFOLDER, filename, target, unique, private: priv, auto } = req;
   checkPage(url, auto);
   if (!tools.ytdlp) throw new Error("yt-dlp를 찾을 수 없습니다. 설치.cmd에서 yt-dlp를 설치하세요.");
   const id = recId(jobId);
@@ -628,7 +629,7 @@ function resumeName(base, wanted, numbered) {
 }
 
 /** 브라우저를 다시 켜서 멈춘 유튜브 작업을 목록에서 지울 때, 받다 만 조각 파일(.part 등)을 지운다 */
-function discardPartial({ base, target, subfolder = "VidKeep" }) {
+function discardPartial({ base, target, subfolder = DEFAULT_SUBFOLDER }) {
   let dir;
   if (target) {
     if (!chosenTarget(target)) throw new Error("저장 창에서 고른 위치가 아닙니다.");

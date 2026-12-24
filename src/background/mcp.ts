@@ -4,7 +4,7 @@
 import { audioChoiceId, choicesOf, resolveChoice } from "../shared/choices";
 import type { AiStatus } from "../shared/messages";
 import type { DetectedMedia, JobInfo, Settings, Variant } from "../shared/types";
-import { ACTIVE_STATES } from "../shared/types";
+import { ACTIVE_STATES, SUBFOLDER_MAX_LENGTH } from "../shared/types";
 import { api, safeUrl } from "../shared/util";
 import { companionCall, onCompanionEvent } from "./companion";
 import { cancelJob, clearFinished, enqueue, removeJob, retryJob, stopLive } from "./jobs";
@@ -169,7 +169,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
         (patch as any)[k] = v;
       }
       if ("container" in patch && patch.container !== "mp4" && patch.container !== "mkv") throw new Error("container는 mp4 또는 mkv여야 합니다.");
-      if ("subfolder" in patch && (typeof patch.subfolder !== "string" || patch.subfolder.length > 100)) throw new Error("subfolder는 100자 이하의 글자여야 합니다.");
+      if ("subfolder" in patch && (typeof patch.subfolder !== "string" || patch.subfolder.length > SUBFOLDER_MAX_LENGTH)) throw new Error(`subfolder는 ${SUBFOLDER_MAX_LENGTH}자 이하의 글자여야 합니다.`);
       if ("preferredAudioLang" in patch && (typeof patch.preferredAudioLang !== "string" || !/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(patch.preferredAudioLang))) throw new Error("preferredAudioLang은 ko, en, ja 같은 언어 코드여야 합니다.");
       if ("notify" in patch && typeof patch.notify !== "boolean") throw new Error("notify는 true 또는 false여야 합니다.");
       await setSettings(patch);
