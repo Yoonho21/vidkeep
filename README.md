@@ -3,7 +3,7 @@
 웹 페이지에서 재생되는 **DRM 없는** 영상(HLS, DASH, 일반 MP4/WebM 등)을 자동으로 찾아 저장하는 Chrome·Firefox 확장 프로그램입니다.
 컴패니언 앱(별도 설치 프로그램) 없이 브라우저 안에서 내려받기, 복호화(AES-128), 영상·음성 병합까지 처리합니다.
 
-> 저작권자가 허락했거나 내려받을 권리가 있는 영상에만 쓰세요. DRM(Widevine, PlayReady, FairPlay, SAMPLE-AES 등)이 걸린 영상은 감지해도 받지 않고 이유를 보여 줍니다. YouTube는 이용약관 때문에 지원하지 않습니다.
+> 저작권자가 허락했거나 내려받을 권리가 있는 영상에만 쓰세요. DRM(Widevine, PlayReady, FairPlay, SAMPLE-AES 등)이 걸린 영상은 감지해도 받지 않고 이유를 보여 줍니다. 공개 빌드는 YouTube를 이용약관 때문에 지원하지 않습니다(개인용 빌드는 아래 "개인용 빌드: 유튜브"를 보세요).
 
 ## 설치
 
@@ -220,14 +220,16 @@ npm run test:all           # 전체: 위 + 브라우저 종단 간 시험 전부
 npm run test:unit          # HLS/DASH 해석, 파일 이름, 헤더, 같은 사이트 판정 등 (브라우저 없이 몇 초)
 npm run typecheck          # TypeScript 검사
 npm run lint:firefox       # Firefox 부가 기능 검사 (web-ext lint)
-npm run test:e2e:chrome    # Playwright Chromium 종단 간 테스트 9개
-npm run test:e2e:firefox   # 설치된 Firefox(헤드리스, 임시 프로필) 종단 간 테스트 9개
+npm run test:e2e:chrome    # Playwright Chromium 종단 간 테스트 11개
+npm run test:e2e:firefox   # 설치된 Firefox(헤드리스, 임시 프로필) 종단 간 테스트 11개
 npm run test:e2e:mcp       # AI 에이전트 연결(MCP) 종단 간 테스트 (개인용 빌드, 컴패니언 등록 필요)
 npm run test:e2e:incognito # 시크릿 창 분리 (목록 따로, 디스크 기록 없음, 창 닫으면 지움)
 npm run test:e2e:resume    # 브라우저를 껐다 켠 뒤 이어받기 (단일 파일: 남은 부분만·원본과 같은지, 유튜브: .part에 이어 받기)
 npm run test:e2e:tabaudio  # 탭 소리 녹음 음질 측정 (개인용 Chrome 빌드, 사인파 원본 대비 THD+N·크기·시간 밀림)
 npm run package            # release/ 아래 Chrome·Firefox zip 생성
 ```
+
+**CI:** GitHub Actions(`.github/workflows/ci.yml`)가 푸시와 PR마다 Ubuntu에서 `npm ci`, 타입 검사, 단위 시험, 공개·개인용 빌드를 돌립니다. 안전장치 시험(`test:safety`)은 Windows 전용이고, 브라우저 e2e는 컴패니언과 ffmpeg가 필요해 CI에 넣지 않았습니다. PR을 올리기 전에 Windows에서 `npm test`를 직접 돌리세요.
 
 테스트는 `test/make-media.mjs`가 만든 시험 영상을 `test/server.mjs`(Referer 없으면 403)로 제공하고, 받은 파일을 ffprobe·ffmpeg로 디코딩해 오류가 없는지 확인합니다. ffmpeg가 PATH에 있어야 합니다.
 
@@ -239,6 +241,6 @@ npm run package            # release/ 아래 Chrome·Firefox zip 생성
 - `src/content` 페이지의 `<video>`·fetch/XHR·EME 관찰
 - `src/ui` 팝업·사이드 패널: `popup.ts`(연결·그리기), `media-view`·`queue-view`·`jobs-view`·`settings-view`(탭별 화면), `dom.ts`·`ctx.ts`(공용 도구·상태)
 - `companion` 컴패니언: `host.mjs`(브라우저 요청 처리), `dialogs.mjs`(저장 창), `targets.mjs`(고른 경로 기록), `mcp-pipe.mjs`(AI 통로), `lib.mjs`(yt-dlp·공용), `sites.mjs`(yt-dlp로 받는 사이트 목록, 확장과 같이 씀), `recorder.mjs`(브라우저와 따로 도는 yt-dlp 생방송 녹화기), `mcp.mjs`(MCP 서버), `setup.mjs`(설치), `files.mjs`(배포 파일 목록: 새 파일은 여기에 넣어야 설치본에 복사됨)
-- 분석 근거와 설계: `../분석보고서.md`
+- 분석 근거와 설계: `../분석보고서.md` (저장소 밖의 파일이라 이 저장소에는 없습니다)
 
 라이선스: MIT. 함께 배포되는 라이브러리(libav.js는 LGPL)는 `THIRD_PARTY_NOTICES.md` 참고.
