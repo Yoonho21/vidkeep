@@ -31,6 +31,7 @@ export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
 export { createSaveScheduler } from "./src/background/save-scheduler";
 export { DEFAULT_SETTINGS, SETTING_LIMITS } from "./src/shared/types";
+export { backoffMs, isPermanentHttpError } from "./src/engine/limits";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -303,6 +304,10 @@ check(m.DEFAULT_SETTINGS.subfolder === COMPANION_DEFAULT_SUBFOLDER, "하위 폴�
   const ms = performance.now() - t0;
   check(ms < 2000, "컴패니언 입력: 큰 메시지 20개를 2초 안에 읽음", `${Math.round(ms)}ms`);
 }
+
+// ---------- 엔진 다시 시도 기준 ----------
+check(eq([0, 1, 2, 3, 4, 5].map((n) => m.backoffMs(n, 500, 8000)), [500, 1000, 2000, 4000, 8000, 8000]), "다시 시도 기다림: 두 배씩 늘고 최대값에서 멈춤");
+check(eq([400, 403, 404, 408, 416, 429, 499, 500, 503].map(m.isPermanentHttpError), [true, true, true, false, true, false, true, false, false]), "다시 시도 안 할 상태: 408·429·5xx를 뺀 4xx");
 
 function throws(fn) {
   try {

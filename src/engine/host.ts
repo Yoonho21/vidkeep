@@ -2,6 +2,7 @@
 // Chrome에서는 offscreen 문서, Firefox에서는 백그라운드 페이지 안에서 동작한다(둘 다 DOM 문서).
 import type { EngineCommand, EngineEvent, WorkerOut } from "../shared/messages";
 import { api } from "../shared/util";
+import { KEEP_RECORDING_FILES_MS, KEEP_RESUME_FILES_MS } from "./limits";
 
 export class EngineHost {
   private worker: Worker;
@@ -34,8 +35,8 @@ export class EngineHost {
   private async cleanup() {
     try {
       const dir = await navigator.storage.getDirectory();
-      const old = Date.now() - 14 * 24 * 3600e3;
-      const oldLive = Date.now() - 3 * 24 * 3600e3;
+      const old = Date.now() - KEEP_RESUME_FILES_MS;
+      const oldLive = Date.now() - KEEP_RECORDING_FILES_MS;
       for await (const [name, h] of (dir as any).entries()) {
         const n = String(name);
         if (n.startsWith("vk-")) await dir.removeEntry(n).catch(() => {});

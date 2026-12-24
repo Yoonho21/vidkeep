@@ -4,6 +4,7 @@ import { parse as parseMpd } from "mpd-parser";
 import type { SegmentRef, TrackPlan, Variant } from "./types";
 import { DEFAULT_VARIANT_LABEL } from "./types";
 import { safeUrl } from "./util";
+import { SNIFF_HEAD_CHARS } from "./limits";
 
 export interface HlsMaster {
   type: "master";
@@ -37,7 +38,7 @@ export function isHlsText(text: string): boolean {
   return text.trimStart().startsWith("#EXTM3U");
 }
 export function isMpdText(text: string): boolean {
-  return /<MPD[\s>]/.test(text.slice(0, 4096));
+  return /<MPD[\s>]/.test(text.slice(0, SNIFF_HEAD_CHARS));
 }
 
 function parseM3u8(text: string): any {
