@@ -339,6 +339,9 @@ check(eq([400, 403, 404, 408, 416, 429, 499, 500, 503].map(m.isPermanentHttpErro
   check(!("src" in hist) && !("blobUrl" in hist) && !("lastTick" in hist) && hist.resumeName === "vkr-j1", "작업 내보내기: 기록에는 헤더(src)와 이번 실행의 임시 값이 없음", JSON.stringify(hist));
 }
 
+// ---------- 표본 주파수 표시 ----------
+check(m.formatKhz(48000) === "48" && m.formatKhz(44100) === "44.1", "표본 주파수: 48000 → 48, 44100 → 44.1");
+
 function throws(fn) {
   try {
     fn();

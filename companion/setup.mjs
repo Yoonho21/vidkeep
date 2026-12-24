@@ -23,6 +23,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { emitKeypressEvents } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { chromeExtensionId, FIREFOX_ID } from "./chrome-key.mjs";
 import { COMPANION_FILES } from "./files.mjs";
 import { STORE_DIR, findExe, runQuiet, updateYtdlp, wingetOk } from "./lib.mjs";
 
@@ -408,7 +409,7 @@ const appPath = (exe) => {
 function findCli(name) {
   const cands = [];
   for (const d of (process.env.PATH || "").split(path.delimiter)) if (d) cands.push(path.join(d, `${name}.exe`), path.join(d, `${name}.cmd`));
-  cands.push(path.join(os.homedir(), ".local", "bin", `${name}.exe`), path.join(process.env.APPDATA || "", "npm", `${name}.cmd`));
+  cands.push(path.join(os.homedir(), ".local", "bin", `${name}.exe`), path.join(APPDATA_DIR, "npm", `${name}.cmd`));
   return cands.find((p) => {
     try {
       return fs.statSync(p).isFile();
@@ -430,6 +431,7 @@ function runCli(cli, args) {
 }
 const HOME = os.homedir();
 const APPDATA_DIR = process.env.APPDATA || path.join(HOME, "AppData", "Roaming");
+const LOCALAPPDATA_DIR = process.env.LOCALAPPDATA || path.join(HOME, "AppData", "Local");
 const CLAUDE_JSON = path.join(HOME, ".claude.json");
 const DESKTOP_JSON = path.join(APPDATA_DIR, "Claude", "claude_desktop_config.json");
 const CODEX_TOML = path.join(HOME, ".codex", "config.toml");
@@ -647,10 +649,10 @@ function toolPlan(t, wingetOn) {
 
 // ---------- 이미 설치된 브라우저 확장 찾기 ----------
 // Chromium 계열은 프로필의 Preferences에 압축 해제 확장의 폴더 경로가 남는다 (읽기만 한다)
-const EXT_ID = "cmojmnjkkojgjgelepmbfnoplljnmhhk";
+// 확장 ID는 공개키(chrome-key.pub.b64)에서 계산한다: 키를 바꿔도 이 값이 어긋나지 않게
+const EXT_ID = chromeExtensionId();
 function chromiumBrowsers() {
-  const L = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-  const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], L].filter(Boolean);
+  const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], LOCALAPPDATA_DIR].filter(Boolean);
   const list = [
     { name: "Chrome", data: "Google/Chrome/User Data", exe: "Google/Chrome/Application/chrome.exe", page: "chrome://extensions/" },
     { name: "Brave", data: "BraveSoftware/Brave-Browser/User Data", exe: "BraveSoftware/Brave-Browser/Application/brave.exe", page: "brave://extensions/" },
@@ -661,7 +663,7 @@ function chromiumBrowsers() {
   for (const b of list) {
     const exe = roots.map((r) => path.join(r, b.exe)).find((p) => fs.existsSync(p));
     if (!exe) continue;
-    const ud = path.join(L, b.data);
+    const ud = path.join(LOCALAPPDATA_DIR, b.data);
     const installs = [];
     let profiles = [];
     try {
@@ -681,11 +683,11 @@ function chromiumBrowsers() {
   return out;
 }
 function firefoxInstalls() {
-  const dir = path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Mozilla", "Firefox", "Profiles");
+  const dir = path.join(APPDATA_DIR, "Mozilla", "Firefox", "Profiles");
   const found = [];
   try {
     for (const prof of fs.readdirSync(dir)) {
-      const a = readJson(path.join(dir, prof, "extensions.json"))?.addons?.find((x) => x.id === "vidkeep@local.dev");
+      const a = readJson(path.join(dir, prof, "extensions.json"))?.addons?.find((x) => x.id === FIREFOX_ID);
       if (a) found.push({ profile: prof, version: a.version, active: a.active });
     }
   } catch {}

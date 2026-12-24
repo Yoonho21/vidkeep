@@ -1,5 +1,5 @@
 // 작업이 끝났을 때 데스크톱 알림
-import { api } from "../../shared/util";
+import { api, NOTIFY_ICON } from "../../shared/util";
 import { JobInternal, state } from "../store";
 
 export function notifyFinished(j: JobInternal) {
@@ -10,7 +10,7 @@ export function notifyFinished(j: JobInternal) {
   try {
     const p: any = api.notifications?.create(`vk-${j.jobId}`, {
       type: "basic",
-      iconUrl: api.runtime.getURL("icons/128.png"),
+      iconUrl: api.runtime.getURL(NOTIFY_ICON),
       title: ok ? "다운로드 완료" : "다운로드 실패",
       message,
     });

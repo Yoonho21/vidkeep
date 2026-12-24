@@ -93,7 +93,7 @@ export async function addHeaderRules(key: string, hosts: string[], headers: Head
   const cookieHosts = hosts.filter((h) => siteOf(h) === site);
   const entry: Entry = { hosts: new Set(hosts), headers, cookieHosts: new Set(cookieHosts), ruleIds: [] };
   entries.set(key, entry);
-  if ((__BROWSER__ === "firefox")) {
+  if (__BROWSER__ === "firefox") {
     installFirefoxListener();
     return;
   }
@@ -135,7 +135,7 @@ export async function addHeaderRules(key: string, hosts: string[], headers: Head
 export async function removeHeaderRules(key: string): Promise<void> {
   const e = entries.get(key);
   entries.delete(key);
-  if (!e || (__BROWSER__ === "firefox") || !e.ruleIds.length) return;
+  if (!e || __BROWSER__ === "firefox" || !e.ruleIds.length) return;
   try {
     await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: e.ruleIds });
     await persistRuleIds();
@@ -152,7 +152,7 @@ async function persistRuleIds() {
 
 /** Chrome 서비스 워커가 다시 깨어났을 때 규칙 목록 복원 */
 export async function restoreHeaderRules(activeKeys: Set<string>) {
-  if ((__BROWSER__ === "firefox")) return;
+  if (__BROWSER__ === "firefox") return;
   const { headerRules } = (await chrome.storage.session.get("headerRules")) as any;
   const keep: number[] = [];
   for (const [k, e] of Object.entries<any>(headerRules ?? {})) {
