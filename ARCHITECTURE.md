@@ -1,10 +1,10 @@
 # VidKeep 아키텍처
 
-> 최초 작성: 2026-12-06 / 최종 갱신: 2026-12-06
+> 최초 작성: 2026-12-06 / 최종 갱신: 2026-12-15
 
 ## 1. 프로젝트 개요
 
-VidKeep은 웹 페이지에서 재생되는 영상(HLS, DASH, 단일 MP4)을 찾아 저장하는 브라우저 확장(Manifest V3)이다. Chrome 계열(Chrome, Brave)과 Firefox를 지원한다.
+VidKeep은 웹 페이지에서 재생되는 영상(HLS, DASH, 단일 MP4)을 찾아 저장하는 브라우저 확장이다. Chrome 계열 빌드는 Manifest V3, Firefox 빌드는 Manifest V2를 쓴다(`build.mjs`). Chrome 계열(Chrome, Brave)과 Firefox를 지원한다.
 
 빌드는 두 종류다.
 

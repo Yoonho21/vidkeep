@@ -1,5 +1,6 @@
 // 페이지(MAIN world)에서 실행: 페이지 자신의 fetch/XHR 응답과 EME 사용을 관찰만 한다.
 // 응답을 바꾸거나 막지 않으며, 결과는 window.postMessage로 격리된 콘텐츠 스크립트에 넘긴다.
+import { PAGE_SNIFF_MAX_BYTES, SNIFF_HEAD_CHARS } from "../shared/limits";
 (() => {
   const w = window as any;
   if (w.__vidkeepHooked) return;
@@ -18,13 +19,13 @@
     const s = head.replace(/^﻿/, "").trimStart();
     let kind: "hls" | "dash" | undefined;
     if (s.startsWith("#EXTM3U")) kind = "hls";
-    else if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<MPD[\s>]/.test(s.slice(0, 2048))) kind = "dash";
+    else if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<MPD[\s>]/.test(s)) kind = "dash";
     if (!kind) return;
     reported.add(url);
     send({ type: "sniff", url, kind });
   };
   const maybeManifest = (ct: string | null, len: string | null) => {
-    if (len && Number(len) > 8_000_000) return false;
+    if (len && Number(len) > PAGE_SNIFF_MAX_BYTES) return false;
     if (!ct) return true;
     return /mpegurl|dash|xml|text|octet-stream|binary|json/i.test(ct) && !/html|javascript|css|image|font|video\/mp4|audio\//i.test(ct);
   };
@@ -34,7 +35,7 @@
   // JSON에서 화질별 MP4 주소와, 재생 중인지 알아볼 조각 주소 앞부분(key)을 뽑아 넘긴다.
   // 어느 것이 실제로 재생되는지는 격리된 스크립트가 페이지가 받은 조각 주소로 확인한다.
   const checkJson = (text: string) => {
-    if (text.length > 8_000_000 || !/"MPD"\s*:/.test(text) || !/\.mp4/.test(text)) return;
+    if (text.length > PAGE_SNIFF_MAX_BYTES || !/"MPD"\s*:/.test(text) || !/\.mp4/.test(text)) return;
     let root: any;
     try {
       root = JSON.parse(text);
@@ -85,7 +86,7 @@
           res
             .clone()
             .text()
-            .then((t) => (json ? checkJson(t) : check(res.url, t.slice(0, 4096))))
+            .then((t) => (json ? checkJson(t) : check(res.url, t.slice(0, SNIFF_HEAD_CHARS))))
             .catch(() => {});
         } catch {
           /* 무시 */
@@ -110,8 +111,8 @@
             const json = /json/i.test(this.getResponseHeader("content-type") || "");
             if (json && (rt === "" || rt === "text")) checkJson(String(this.responseText));
             else if (json && rt === "json" && this.response) checkJson(JSON.stringify(this.response));
-            else if (rt === "" || rt === "text") check(url, String(this.responseText).slice(0, 4096));
-            else if (rt === "arraybuffer" && this.response) check(url, new TextDecoder().decode(new Uint8Array(this.response, 0, Math.min(4096, this.response.byteLength))));
+            else if (rt === "" || rt === "text") check(url, String(this.responseText).slice(0, SNIFF_HEAD_CHARS));
+            else if (rt === "arraybuffer" && this.response) check(url, new TextDecoder().decode(new Uint8Array(this.response, 0, Math.min(SNIFF_HEAD_CHARS, this.response.byteLength))));
           } catch {
             /* 무시 */
           }

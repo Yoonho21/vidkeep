@@ -78,11 +78,16 @@ function targetTaken(targetPath: string) {
   return taken;
 }
 
+/** 받을 수 없는 영상(DRM, 막힌 사이트 등)이면 그 이유로 예외를 던진다 */
+export function assertDownloadable(m: DetectedMedia) {
+  if (m.drm) throw new Error(m.drmReason ?? "DRM으로 보호된 영상은 받을 수 없습니다.");
+  if (m.blockedReason) throw new Error(m.blockedReason);
+}
+
 export function pickMedia(tabId: number, mediaId: string, variantId: string, snapshot?: DetectedMedia) {
   const m = state.media.get(tabId)?.get(mediaId) ?? snapshot;
   if (!m) throw new Error("감지된 영상을 찾을 수 없습니다. 페이지를 새로고침해 보세요.");
-  if (m.drm) throw new Error(m.drmReason ?? "DRM으로 보호된 영상은 받을 수 없습니다.");
-  if (m.blockedReason) throw new Error(m.blockedReason);
+  assertDownloadable(m);
   const v = resolveChoice(m, variantId);
   if (!v) throw new Error("받을 수 있는 화질이 없습니다.");
   return { m, v };

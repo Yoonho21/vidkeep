@@ -1,7 +1,7 @@
 // "다운로드" 탭의 항목, 검색·필터·정렬
 import type { JobInfo } from "../shared/types";
-import { ACTIVE_STATES } from "../shared/types";
-import { formatBytes, formatDuration } from "../shared/util";
+import { ACTIVE_STATES, isDefaultVariantLabel } from "../shared/types";
+import { estimatedTotalBytes, etaSeconds, formatBytes, formatDuration } from "../shared/util";
 import { $, call, el, thumb, toast } from "./dom";
 
 const STATE_LABEL: Record<JobInfo["state"], string> = {
@@ -83,17 +83,18 @@ export function jobItem(j: JobInfo, queuePos?: number) {
   const details: (string | HTMLElement)[] = [];
   // 녹화 중: 녹화 시간 (팝업이 1초마다 고쳐 쓴다, tickRecordingTimes)
   if (downloading && j.live && j.startedAt) details.push(recTime(j.startedAt));
-  if (j.variantLabel && j.variantLabel !== "기본") details.push(j.variantLabel);
+  if (!isDefaultVariantLabel(j.variantLabel)) details.push(j.variantLabel!);
   if (j.state === "queued") details.push(queuePos ? `${queuePos}번째 순서` : "순서를 기다리는 중");
   if (downloading && j.bytes) {
-    const total = pct && pct > 0.5 && !j.live ? j.bytes / (pct / 100) : undefined;
+    const total = estimatedTotalBytes({ ...j, percent: pct });
     details.push(total ? `${formatBytes(j.bytes)} / ${formatBytes(total)}` : formatBytes(j.bytes));
   } else if (!active && j.bytes) details.push(formatBytes(j.bytes));
   if (downloading && j.speed) details.push(`${formatBytes(j.speed)}/s`);
   // 생방송은 조각 수가 계속 늘어 뜻이 없으므로 보이지 않는다
   if (downloading && j.segmentsTotal && !j.live) details.push(`조각 ${j.segmentsDone ?? 0}/${j.segmentsTotal}`);
-  if (downloading && pct && pct > 0.5 && pct < 100 && j.speed && j.bytes && !j.live) {
-    const eta = formatEta((j.bytes / (pct / 100) - j.bytes) / j.speed);
+  const etaSec = etaSeconds({ ...j, percent: pct });
+  if (etaSec != null) {
+    const eta = formatEta(etaSec);
     if (eta) details.push(eta);
   }
   if (!active && j.finishedAt) details.push(new Date(j.finishedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }));

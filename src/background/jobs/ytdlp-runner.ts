@@ -2,7 +2,7 @@
 // 생방송은 브라우저와 따로 도는 녹화기가 녹화한다 (브라우저를 닫아도 계속, 끝내면 MP4로 정리).
 import type { Variant } from "../../shared/types";
 import { ACTIVE_STATES, CANCELED_ERROR, FINAL_STATES } from "../../shared/types";
-import { resolveChoice } from "../../shared/choices";
+import { bestAtOrBelow, resolveChoice } from "../../shared/choices";
 import { companionCall, onCompanionEvent, type CompanionEvent } from "../companion";
 import { changed, JobInternal, state, tabMedia } from "../store";
 import { completeJob, enqueue, fail } from "./lifecycle";
@@ -74,8 +74,7 @@ function switchToBrowserRecording(j: JobInternal, err: string): boolean {
   fail(j, `${why} 브라우저 녹화로 바꿨습니다. 새로 생긴 녹화 항목을 보세요.`);
   // 원래 고른 화질 이하에서 가장 좋은 것 (없으면 가장 낮은 화질)
   const want = resolveChoice(j.src!, j.variantId)?.height ?? Infinity;
-  const vids = alt.variants.filter((v) => !v.audioOnly).sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
-  const v = vids.find((x) => (x.height ?? 0) <= want) ?? vids[vids.length - 1] ?? alt.variants[0];
+  const v = bestAtOrBelow(alt.variants, want) ?? alt.variants.find((x) => !x.audioOnly) ?? alt.variants[0];
   if (!v) return false;
   try {
     // 고른 저장 위치를 그대로 쓰되, 덮어쓰지 않게 번호를 붙인다

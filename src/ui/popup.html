@@ -37,13 +37,13 @@
       </div>
       <div class="group">
         <h2>속도</h2>
-        <label class="row"><span>동시 다운로드 수</span><input type="number" min="1" max="8" data-key="maxConcurrent" /></label>
-        <label class="row"><span>영상 하나당 동시 조각 수</span><input type="number" min="1" max="12" data-key="segmentConcurrency" /></label>
+        <label class="row"><span>동시 다운로드 수</span><input type="number" data-key="maxConcurrent" /></label>
+        <label class="row"><span>영상 하나당 동시 조각 수</span><input type="number" data-key="segmentConcurrency" /></label>
       </div>
       <div class="group">
         <h2>감지</h2>
         <label class="row"><span>선호 음성 언어</span><input type="text" data-key="preferredAudioLang" placeholder="ko" maxlength="10" /></label>
-        <label class="row"><span>무시할 작은 파일 (KB 미만)</span><input type="number" min="0" data-key="minSizeKB" /></label>
+        <label class="row"><span>무시할 작은 파일 (KB 미만)</span><input type="number" data-key="minSizeKB" /></label>
         <label class="check" id="auto-ytdlp-row" hidden><input type="checkbox" data-key="autoYtdlp" /> 영상을 찾은 사이트를 yt-dlp로 받을 수 있는지 자동으로 확인</label>
       </div>
       <div class="group">

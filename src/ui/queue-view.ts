@@ -1,5 +1,6 @@
 // "대기열" 탭의 항목과 요약
 import type { QueueItem } from "../shared/types";
+import { isDefaultVariantLabel } from "../shared/types";
 import { formatBytes, formatDuration } from "../shared/util";
 import { ui } from "./ctx";
 import { call, el, hostOf, thumb, toast } from "./dom";
@@ -18,7 +19,7 @@ export function queueRow(q: QueueItem, i: number, n: number) {
     s.value = q.variantId;
     s.onchange = () => call({ type: "ui.queueSetVariant", qid: q.qid, variantId: s.value }).catch((e) => toast(e.message));
     control = s;
-  } else control = el("span", { class: "chip", text: q.variantLabel && q.variantLabel !== "기본" ? q.variantLabel : "원본" });
+  } else control = el("span", { class: "chip", text: !isDefaultVariantLabel(q.variantLabel) ? q.variantLabel : "원본" });
 
   const btn = (text: string, label: string, fn: () => Promise<unknown>, disabled = false, cls = "icon-btn") => {
     const b = el("button", { class: cls, text, title: label, "aria-label": label });

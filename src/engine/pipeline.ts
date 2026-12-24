@@ -3,6 +3,7 @@
 //  - lookahead: 순서상 앞으로 미리 받아 둘 최대 조각 수 (concurrency 이상).
 //    느린 조각 하나가 맨 앞을 붙잡아도 나머지 연결은 뒤쪽 조각을 계속 받는다.
 //  - hedge: 맨 앞 조각이 유난히 오래 걸리면 같은 조각을 한 번 더 요청하고 먼저 끝난 쪽을 쓴다.
+import { HEDGE_FIRST_MS, HEDGE_MEDIAN_FACTOR, HEDGE_MIN_MS } from "./limits";
 
 export interface PipelineOpts {
   concurrency: number;
@@ -12,7 +13,7 @@ export interface PipelineOpts {
   hedgeAfterMs?: (medianMs: number | undefined) => number;
 }
 
-export const defaultHedgeAfter = (median: number | undefined) => (median === undefined ? 15000 : Math.max(4000, median * 3));
+export const defaultHedgeAfter = (median: number | undefined) => (median === undefined ? HEDGE_FIRST_MS : Math.max(HEDGE_MIN_MS, median * HEDGE_MEDIAN_FACTOR));
 
 interface Slot<T> {
   promise: Promise<T>;
