@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MEDIA_EXTS as COMPANION_MEDIA_EXTS } from "../companion/lib.mjs";
+import { createNativeReader, DEFAULT_SUBFOLDER as COMPANION_DEFAULT_SUBFOLDER, MEDIA_EXTS as COMPANION_MEDIA_EXTS, SETTING_LIMITS as COMPANION_SETTING_LIMITS } from "../companion/lib.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let fails = 0;
@@ -26,9 +26,13 @@ export * from "./src/shared/manifest";
 export * from "./src/shared/util";
 export { siteOf } from "./src/background/headers";
 export { ytVideoId } from "./src/background/youtube";
-export { choicesOf, resolveChoice } from "./src/shared/choices";
+export { bestAtOrBelow, choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
+export { createSaveScheduler } from "./src/background/save-scheduler";
+export { DEFAULT_SETTINGS, SETTING_LIMITS } from "./src/shared/types";
+export { backoffMs, isPermanentHttpError } from "./src/engine/limits";
+export { toHistoryJob, toPublicJob } from "./src/background/store";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -181,6 +185,8 @@ check(m.ytVideoId("https://evil.com/watch?v=jNQXAC9IVRw") === undefined && m.ytV
 
 // 확장과 컴패니언의 영상 형식 목록은 같아야 한다 (다르면 받은 파일을 열거나 옮기지 못함)
 check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 형식 목록: 확장(util.ts) = 컴패니언(lib.mjs)");
+check(eq(m.SETTING_LIMITS, COMPANION_SETTING_LIMITS), "설정 범위: 확장(types.ts) = 컴패니언(lib.mjs)");
+check(m.DEFAULT_SETTINGS.subfolder === COMPANION_DEFAULT_SUBFOLDER, "하위 폴더 기본값: 확장(types.ts) = 컴패니언(lib.mjs)");
 
 // ---------- 사이트별 받을 수 없음 규칙 ----------
 {
@@ -216,6 +222,121 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   } catch (e) {
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
+}
+
+// ---------- 상태 저장 시점 ----------
+{
+  // 가짜 시계: 타이머를 시각 순서대로 돌린다
+  let clock = 0;
+  let timers = [];
+  const fake = {
+    now: () => clock,
+    setTimer: (fn, ms) => {
+      const t = { at: clock + ms, fn };
+      timers.push(t);
+      return t;
+    },
+    clearTimer: (t) => (timers = timers.filter((x) => x !== t)),
+  };
+  const advance = (ms) => {
+    const end = clock + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      timers = timers.filter((t) => t !== next);
+      clock = next.at;
+      next.fn();
+    }
+    clock = end;
+  };
+  let saves = [];
+  const s = m.createSaveScheduler(() => saves.push(clock), { debounceMs: 300, maxWaitMs: 2000, ...fake });
+  s.request();
+  advance(299);
+  check(saves.length === 0, "저장 시점: 디바운스 전에는 저장하지 않음");
+  advance(1);
+  check(eq(saves, [300]), "저장 시점: 조용하면 디바운스 뒤 한 번 저장", JSON.stringify(saves));
+  // 200ms마다 변화가 와도(작업 2개의 진행 소식) 2초 안에 저장한다
+  saves = [];
+  const start = clock;
+  for (let i = 0; i < 20; i++) {
+    s.request();
+    advance(200);
+  }
+  check(saves.length >= 1 && saves[0] - start <= 2000, "저장 시점: 변화가 계속 와도 최대 대기 시간 안에 저장", JSON.stringify(saves.map((x) => x - start)));
+  check(saves.every((x, i) => i === 0 || x - saves[i - 1] <= 2000), "저장 시점: 저장 사이 간격이 최대 대기 시간 이하", JSON.stringify(saves.map((x) => x - start)));
+}
+
+// ---------- 컴패니언 입력 읽기 (네이티브 메시징 틀) ----------
+{
+  const frame = (text) => {
+    const body = Buffer.from(text, "utf8");
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(body.length, 0);
+    return Buffer.concat([head, body]);
+  };
+  const msgs = ['{"id":1}', "", '{"t":"한글 ✓"}', JSON.stringify({ data: "x".repeat(6 * 1024 * 1024) })];
+  const stream = Buffer.concat(msgs.map(frame));
+  // 작은 메시지는 1바이트씩 나눠 와도 된다
+  const small = Buffer.concat(msgs.slice(0, 3).map(frame));
+  for (const size of [1, 3, 7]) {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s));
+    for (let i = 0; i < small.length; i += size) feed(small.subarray(i, i + size));
+    check(eq(got, msgs.slice(0, 3)), `컴패니언 입력: ${size}바이트 조각으로 나눠 와도 메시지가 그대로`, `${got.length}개`);
+  }
+  // 최대 크기보다 큰 메시지는 버리고 다음 메시지를 읽는다
+  {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s), 16);
+    feed(Buffer.concat([frame("y".repeat(40)), frame('{"id":2}')]));
+    check(eq(got, ['{"id":2}']), "컴패니언 입력: 너무 큰 메시지는 버리고 다음 것을 읽음", JSON.stringify(got));
+  }
+  for (const size of [1000, 64 * 1024, stream.length]) {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s));
+    for (let i = 0; i < stream.length; i += size) feed(stream.subarray(i, i + size));
+    check(eq(got, msgs), `컴패니언 입력: ${size}바이트 조각으로 나눠 와도 메시지가 그대로`, `${got.length}개`);
+  }
+  // 6MB 메시지를 64KB 조각으로 받아도 오래 걸리지 않는다 (조각마다 전체를 다시 이어 붙이지 않음)
+  const t0 = performance.now();
+  const feed = createNativeReader(() => {});
+  for (let n = 0; n < 20; n++) for (let i = 0; i < stream.length; i += 64 * 1024) feed(stream.subarray(i, i + 64 * 1024));
+  const ms = performance.now() - t0;
+  check(ms < 2000, "컴패니언 입력: 큰 메시지 20개를 2초 안에 읽음", `${Math.round(ms)}ms`);
+}
+
+// ---------- 엔진 다시 시도 기준 ----------
+check(eq([0, 1, 2, 3, 4, 5].map((n) => m.backoffMs(n, 500, 8000)), [500, 1000, 2000, 4000, 8000, 8000]), "다시 시도 기다림: 두 배씩 늘고 최대값에서 멈춤");
+check(eq([400, 403, 404, 408, 416, 429, 499, 500, 503].map(m.isPermanentHttpError), [true, true, true, false, true, false, true, false, false]), "다시 시도 안 할 상태: 408·429·5xx를 뺀 4xx");
+
+// ---------- 화질 고르기, 남은 시간 어림 ----------
+{
+  const vs = [
+    { id: "a", label: "음성", audioOnly: true },
+    { id: "u", label: "모름" },
+    { id: "360", label: "360p", height: 360 },
+    { id: "720lo", label: "720p", height: 720, bandwidth: 1000 },
+    { id: "720hi", label: "720p", height: 720, bandwidth: 2000 },
+    { id: "1080", label: "1080p", height: 1080 },
+  ];
+  check(m.bestAtOrBelow(vs, 800)?.id === "720hi", "화질 고르기: 높이 이하 중 가장 좋은 것 (같은 높이면 비트레이트 높은 것)");
+  check(m.bestAtOrBelow(vs, Infinity)?.id === "1080", "화질 고르기: 제한이 없으면 가장 높은 것");
+  check(m.bestAtOrBelow(vs, 240)?.id === "360", "화질 고르기: 맞는 것이 없으면 가장 낮은 것");
+  check(m.bestAtOrBelow([vs[0], vs[1]], 720) === undefined, "화질 고르기: 높이를 아는 영상이 없으면 없음");
+  const job = { state: "downloading", percent: 25, bytes: 100, speed: 10 };
+  check(m.estimatedTotalBytes(job) === 400 && m.etaSeconds(job) === 30, "남은 시간: 25%에 100바이트, 초당 10바이트면 30초");
+  check(m.etaSeconds({ ...job, percent: 0.4 }) === undefined, "남은 시간: 진행률이 너무 낮으면 어림하지 않음");
+  check(m.etaSeconds({ ...job, live: true }) === undefined && m.etaSeconds({ ...job, state: "muxing" }) === undefined, "남은 시간: 생방송·받는 중이 아니면 없음");
+}
+
+// ---------- 작업을 내보내는 모양 ----------
+{
+  const job = { jobId: "j1", state: "downloading", bytes: 5, createdAt: 1, src: { url: "u", headers: [["Cookie", "x"]] }, checkpoint: { mode: "seq", size: 5 }, resumeName: "vkr-j1", blobUrl: "blob:x", lastTick: 3, variantId: "v" };
+  const pub = m.toPublicJob(job);
+  check(eq(Object.keys(pub).sort(), ["bytes", "createdAt", "jobId", "state"]), "작업 내보내기: 화면에는 JobInfo 필드만", JSON.stringify(pub));
+  const hist = m.toHistoryJob(job);
+  check(!("src" in hist) && !("blobUrl" in hist) && !("lastTick" in hist) && hist.resumeName === "vkr-j1", "작업 내보내기: 기록에는 헤더(src)와 이번 실행의 임시 값이 없음", JSON.stringify(hist));
 }
 
 // ---------- 표본 주파수 표시 ----------

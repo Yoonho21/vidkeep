@@ -1,5 +1,6 @@
 // 설정 창과 AI 에이전트 연결(개인용 빌드) 안내
 import type { Settings } from "../shared/types";
+import { SETTING_LIMITS } from "../shared/types";
 import { ui } from "./ctx";
 import { $, call, toast } from "./dom";
 
@@ -91,6 +92,9 @@ export function fillSettings(s: Settings) {
   for (const input of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]")) {
     const key = input.dataset.key as keyof Settings;
     const v = s[key];
+    // 숫자 칸의 범위는 백그라운드가 저장할 때 쓰는 범위와 같게
+    const limits = (SETTING_LIMITS as Record<string, readonly [number, number]>)[key];
+    if (limits && input instanceof HTMLInputElement) [input.min, input.max] = limits.map(String);
     if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = !!v;
     else input.value = String(v ?? "");
     input.addEventListener("change", async () => {

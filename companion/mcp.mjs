@@ -19,6 +19,7 @@ import path from "node:path";
 import {
   MCP_TOKEN_FILE,
   cleanupPartial,
+  DEFAULT_SUBFOLDER,
   downloadArgs,
   downloadsDir,
   checkOutFolder,
@@ -30,6 +31,7 @@ import {
   safeName,
   safeSub,
   scheduleYtdlpUpdate,
+  SETTING_LIMITS,
   tools as exe,
   ytdlpVersion,
 } from "./lib.mjs";
@@ -266,7 +268,7 @@ function urlDownload({ url, maxHeight, audioOnly, container = "mp4", folder, sub
   let outDir;
   // AI가 고른 폴더는 사용자 폴더·다른 드라이브만 (시스템·시작프로그램 폴더 등은 거부)
   if (folder) outDir = checkOutFolder(folder);
-  else outDir = path.join(downloadsDir(), safeSub(subfolder ?? "VidKeep") || "VidKeep");
+  else outDir = path.join(downloadsDir(), safeSub(subfolder ?? DEFAULT_SUBFOLDER) || DEFAULT_SUBFOLDER);
   ensureDir(outDir);
   const base = filename ? safeName(String(filename).replace(/\.(mp4|mkv|webm|m4a|mp3)$/i, "")) : undefined;
   const template = base ? undefined : playlist ? "%(playlist_index)03d - %(title)s" : "%(title)s";
@@ -455,10 +457,10 @@ const TOOLS = [
     inputSchema: obj({
       subfolder: { type: "string", description: "다운로드 폴더 아래 저장할 하위 폴더" },
       container: { type: "string", enum: ["mp4", "mkv"] },
-      maxConcurrent: { type: "integer", minimum: 1, maximum: 8, description: "동시 다운로드 수" },
-      segmentConcurrency: { type: "integer", minimum: 1, maximum: 12, description: "영상 하나당 동시 조각 수" },
+      maxConcurrent: { type: "integer", minimum: SETTING_LIMITS.maxConcurrent[0], maximum: SETTING_LIMITS.maxConcurrent[1], description: "동시 다운로드 수" },
+      segmentConcurrency: { type: "integer", minimum: SETTING_LIMITS.segmentConcurrency[0], maximum: SETTING_LIMITS.segmentConcurrency[1], description: "영상 하나당 동시 조각 수" },
       preferredAudioLang: { type: "string", description: "선호 음성 언어 (예: ko, en)" },
-      minSizeKB: { type: "integer", minimum: 0, description: "이보다 작은 파일은 감지하지 않음 (KB)" },
+      minSizeKB: { type: "integer", minimum: SETTING_LIMITS.minSizeKB[0], maximum: SETTING_LIMITS.minSizeKB[1], description: "이보다 작은 파일은 감지하지 않음 (KB)" },
       notify: { type: "boolean", description: "완료·실패 알림" },
     }),
     annotations: ACT,

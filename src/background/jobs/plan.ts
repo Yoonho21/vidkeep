@@ -3,7 +3,7 @@
 import type { DetectedMedia, JobPlan, SegmentRef, TrackPlan, Variant } from "../../shared/types";
 import { dashPlan, parseDash, parseHls } from "../../shared/manifest";
 import { extFromUrl, safeUrl } from "../../shared/util";
-import { fetchText } from "../detector";
+import { fetchText } from "../net";
 import { JobInternal, state } from "../store";
 
 /** 생방송은 재생 목록의 마지막 몇 조각부터 녹화를 시작한다 (너무 오래된 조각은 서버에서 이미 지웠을 수 있다) */

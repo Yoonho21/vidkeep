@@ -1,7 +1,7 @@
 // "다운로드" 탭의 항목, 검색·필터·정렬
 import type { JobInfo } from "../shared/types";
-import { ACTIVE_STATES } from "../shared/types";
-import { formatBytes, formatDuration } from "../shared/util";
+import { ACTIVE_STATES, isDefaultVariantLabel } from "../shared/types";
+import { estimatedTotalBytes, etaSeconds, formatBytes, formatDuration } from "../shared/util";
 import { $, call, el, thumb, toast } from "./dom";
 
 const STATE_LABEL: Record<JobInfo["state"], string> = {
@@ -83,17 +83,18 @@ export function jobItem(j: JobInfo, queuePos?: number) {
   const details: (string | HTMLElement)[] = [];
   // 녹화 중: 녹화 시간 (팝업이 1초마다 고쳐 쓴다, tickRecordingTimes)
   if (downloading && j.live && j.startedAt) details.push(recTime(j.startedAt));
-  if (j.variantLabel && j.variantLabel !== "기본") details.push(j.variantLabel);
+  if (!isDefaultVariantLabel(j.variantLabel)) details.push(j.variantLabel!);
   if (j.state === "queued") details.push(queuePos ? `${queuePos}번째 순서` : "순서를 기다리는 중");
   if (downloading && j.bytes) {
-    const total = pct && pct > 0.5 && !j.live ? j.bytes / (pct / 100) : undefined;
+    const total = estimatedTotalBytes({ ...j, percent: pct });
     details.push(total ? `${formatBytes(j.bytes)} / ${formatBytes(total)}` : formatBytes(j.bytes));
   } else if (!active && j.bytes) details.push(formatBytes(j.bytes));
   if (downloading && j.speed) details.push(`${formatBytes(j.speed)}/s`);
   // 생방송은 조각 수가 계속 늘어 뜻이 없으므로 보이지 않는다
   if (downloading && j.segmentsTotal && !j.live) details.push(`조각 ${j.segmentsDone ?? 0}/${j.segmentsTotal}`);
-  if (downloading && pct && pct > 0.5 && pct < 100 && j.speed && j.bytes && !j.live) {
-    const eta = formatEta((j.bytes / (pct / 100) - j.bytes) / j.speed);
+  const etaSec = etaSeconds({ ...j, percent: pct });
+  if (etaSec != null) {
+    const eta = formatEta(etaSec);
     if (eta) details.push(eta);
   }
   if (!active && j.finishedAt) details.push(new Date(j.finishedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }));
@@ -174,7 +175,40 @@ export function filteredJobs(jobs: JobInfo[]) {
   return list;
 }
 
-/** 목록에서 사라진 작업의 썸네일 캐시를 비운다 */
+/** 작업별로 마지막에 그린 항목. 내용이 같으면 다시 만들지 않는다 (진행 소식마다 목록 전체를 새로 만들지 않게) */
+const jobNodes = new Map<string, { key: string; node: HTMLElement }>();
+const jobIdOf = new WeakMap<Element, string>();
+
+function cachedJobItem(j: JobInfo, queuePos?: number): HTMLElement {
+  const key = JSON.stringify([j, queuePos]);
+  const c = jobNodes.get(j.jobId);
+  if (c && c.key === key) return c.node;
+  const node = jobItem(j, queuePos);
+  jobNodes.set(j.jobId, { key, node });
+  jobIdOf.set(node, j.jobId);
+  return node;
+}
+
+/**
+ * 다운로드 목록을 그린다. 바뀐 항목만 새로 만들어 바꿔 끼운다.
+ * 순서와 항목이 그대로면 목록을 다시 붙이지 않으므로, 바뀌지 않은 항목의 단추 초점도 남는다.
+ */
+export function renderJobList(container: HTMLElement, shown: JobInfo[], waitPos: Map<string, number>) {
+  const nodes = shown.map((j) => cachedJobItem(j, waitPos.get(j.jobId)));
+  const cur = [...container.children];
+  const sameOrder = cur.length === nodes.length && cur.every((n, i) => jobIdOf.get(n) === shown[i].jobId);
+  if (!sameOrder) {
+    container.replaceChildren(...nodes);
+    return;
+  }
+  cur.forEach((n, i) => {
+    if (n !== nodes[i]) n.replaceWith(nodes[i]);
+  });
+}
+
+/** 목록에서 사라진 작업의 썸네일·항목 캐시를 비운다 */
 export function pruneJobThumbs(jobs: JobInfo[]) {
-  for (const id of jobThumbs.keys()) if (!jobs.some((j) => j.jobId === id)) jobThumbs.delete(id);
+  const ids = new Set(jobs.map((j) => j.jobId));
+  for (const id of jobThumbs.keys()) if (!ids.has(id)) jobThumbs.delete(id);
+  for (const id of jobNodes.keys()) if (!ids.has(id)) jobNodes.delete(id);
 }

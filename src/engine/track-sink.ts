@@ -10,10 +10,17 @@ export type Container = "ts" | "aac" | "fmp4" | "webm" | "raw";
 
 const MP4_BOXES = new Set(["ftyp", "styp", "moof", "moov", "sidx", "emsg", "prft", "free", "mdat", "skip"]);
 
+/** MPEG-TS 패킷 크기와 패킷 첫 바이트(동기 바이트) */
+const TS_PACKET = 188;
+const TS_SYNC = 0x47;
+/** 형식을 판별할 때 보는 앞부분 길이 */
+export const SNIFF_BYTES = 4096;
+
+/** TS 패킷이 시작하는 위치: 동기 바이트가 패킷 간격으로 세 번 이어지는 첫 곳 */
 export function findTsStart(d: Uint8Array): number {
-  const lim = Math.min(d.length - 376, 4096);
-  for (let i = 0; i < lim; i++) if (d[i] === 0x47 && d[i + 188] === 0x47 && d[i + 376] === 0x47) return i;
-  if (d.length >= 188 && d[0] === 0x47) return 0;
+  const lim = Math.min(d.length - 2 * TS_PACKET, SNIFF_BYTES);
+  for (let i = 0; i < lim; i++) if (d[i] === TS_SYNC && d[i + TS_PACKET] === TS_SYNC && d[i + 2 * TS_PACKET] === TS_SYNC) return i;
+  if (d.length >= TS_PACKET && d[0] === TS_SYNC) return 0;
   return -1;
 }
 

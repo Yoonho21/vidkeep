@@ -167,6 +167,23 @@ export function formatDuration(s?: number): string {
   return h ? `${h}:${p(m)}:${p(sec)}` : `${m}:${p(sec)}`;
 }
 
+/** 진행률이 이보다 낮으면 전체 크기·남은 시간을 어림하지 않는다 (처음에는 값이 크게 흔들린다) */
+const ESTIMATE_MIN_PERCENT = 0.5;
+
+/** 받는 중인 작업의 전체 크기 어림 (진행률로 계산, 생방송·진행률 모름이면 없음) */
+export function estimatedTotalBytes(j: { percent?: number; bytes?: number; live?: boolean }): number | undefined {
+  const pct = j.percent;
+  if (!pct || pct <= ESTIMATE_MIN_PERCENT || j.live || !j.bytes) return undefined;
+  return j.bytes / (pct / 100);
+}
+
+/** 받는 중인 작업의 남은 시간(초) 어림. 계산할 수 없으면 없음 */
+export function etaSeconds(j: { state: string; percent?: number; bytes?: number; speed?: number; live?: boolean }): number | undefined {
+  if (j.state !== "downloading" || !j.speed || (j.percent ?? 0) >= 100) return undefined;
+  const total = estimatedTotalBytes(j);
+  return total == null ? undefined : (total - j.bytes!) / j.speed;
+}
+
 export function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
