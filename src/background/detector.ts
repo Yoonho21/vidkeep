@@ -4,6 +4,7 @@
 //  3) 페이지 응답 검사: fetch/XHR 응답 내용이 #EXTM3U 또는 <MPD 로 시작하면 보고 (MAIN world 스크립트)
 import type { ContentMessage } from "../shared/messages";
 import type { DetectedMedia, HeaderList, MediaKind, Variant } from "../shared/types";
+import { DEFAULT_VARIANT_LABEL } from "../shared/types";
 import type { TabMeta } from "./store";
 import { parseDash, parseHls, isHlsText, isMpdText } from "../shared/manifest";
 import {
@@ -141,7 +142,7 @@ export function analyzeManifest(tabId: number, url: string, headers: HeaderList,
         }
       } else {
         if (!r.segments.length) return; // 자막 등
-        base.variants = [{ id: "single", label: "기본", video: url }];
+        base.variants = [{ id: "single", label: DEFAULT_VARIANT_LABEL, video: url }];
         base.duration = r.live ? -1 : r.duration;
         base.live = r.live;
         base.drm = r.drm;

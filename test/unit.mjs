@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MEDIA_EXTS as COMPANION_MEDIA_EXTS } from "../companion/lib.mjs";
+import { createNativeReader, DEFAULT_SUBFOLDER as COMPANION_DEFAULT_SUBFOLDER, MEDIA_EXTS as COMPANION_MEDIA_EXTS, SETTING_LIMITS as COMPANION_SETTING_LIMITS } from "../companion/lib.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let fails = 0;
@@ -29,6 +29,8 @@ export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
+export { createSaveScheduler } from "./src/background/save-scheduler";
+export { DEFAULT_SETTINGS, SETTING_LIMITS } from "./src/shared/types";
 export { backoffMs, isPermanentHttpError } from "./src/engine/limits";
 `;
 const out = await esbuild.build({
@@ -182,6 +184,8 @@ check(m.ytVideoId("https://evil.com/watch?v=jNQXAC9IVRw") === undefined && m.ytV
 
 // 확장과 컴패니언의 영상 형식 목록은 같아야 한다 (다르면 받은 파일을 열거나 옮기지 못함)
 check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 형식 목록: 확장(util.ts) = 컴패니언(lib.mjs)");
+check(eq(m.SETTING_LIMITS, COMPANION_SETTING_LIMITS), "설정 범위: 확장(types.ts) = 컴패니언(lib.mjs)");
+check(m.DEFAULT_SETTINGS.subfolder === COMPANION_DEFAULT_SUBFOLDER, "하위 폴더 기본값: 확장(types.ts) = 컴패니언(lib.mjs)");
 
 // ---------- 사이트별 받을 수 없음 규칙 ----------
 {
@@ -217,6 +221,88 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   } catch (e) {
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
+}
+
+// ---------- 상태 저장 시점 ----------
+{
+  // 가짜 시계: 타이머를 시각 순서대로 돌린다
+  let clock = 0;
+  let timers = [];
+  const fake = {
+    now: () => clock,
+    setTimer: (fn, ms) => {
+      const t = { at: clock + ms, fn };
+      timers.push(t);
+      return t;
+    },
+    clearTimer: (t) => (timers = timers.filter((x) => x !== t)),
+  };
+  const advance = (ms) => {
+    const end = clock + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      timers = timers.filter((t) => t !== next);
+      clock = next.at;
+      next.fn();
+    }
+    clock = end;
+  };
+  let saves = [];
+  const s = m.createSaveScheduler(() => saves.push(clock), { debounceMs: 300, maxWaitMs: 2000, ...fake });
+  s.request();
+  advance(299);
+  check(saves.length === 0, "저장 시점: 디바운스 전에는 저장하지 않음");
+  advance(1);
+  check(eq(saves, [300]), "저장 시점: 조용하면 디바운스 뒤 한 번 저장", JSON.stringify(saves));
+  // 200ms마다 변화가 와도(작업 2개의 진행 소식) 2초 안에 저장한다
+  saves = [];
+  const start = clock;
+  for (let i = 0; i < 20; i++) {
+    s.request();
+    advance(200);
+  }
+  check(saves.length >= 1 && saves[0] - start <= 2000, "저장 시점: 변화가 계속 와도 최대 대기 시간 안에 저장", JSON.stringify(saves.map((x) => x - start)));
+  check(saves.every((x, i) => i === 0 || x - saves[i - 1] <= 2000), "저장 시점: 저장 사이 간격이 최대 대기 시간 이하", JSON.stringify(saves.map((x) => x - start)));
+}
+
+// ---------- 컴패니언 입력 읽기 (네이티브 메시징 틀) ----------
+{
+  const frame = (text) => {
+    const body = Buffer.from(text, "utf8");
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(body.length, 0);
+    return Buffer.concat([head, body]);
+  };
+  const msgs = ['{"id":1}', "", '{"t":"한글 ✓"}', JSON.stringify({ data: "x".repeat(6 * 1024 * 1024) })];
+  const stream = Buffer.concat(msgs.map(frame));
+  // 작은 메시지는 1바이트씩 나눠 와도 된다
+  const small = Buffer.concat(msgs.slice(0, 3).map(frame));
+  for (const size of [1, 3, 7]) {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s));
+    for (let i = 0; i < small.length; i += size) feed(small.subarray(i, i + size));
+    check(eq(got, msgs.slice(0, 3)), `컴패니언 입력: ${size}바이트 조각으로 나눠 와도 메시지가 그대로`, `${got.length}개`);
+  }
+  // 최대 크기보다 큰 메시지는 버리고 다음 메시지를 읽는다
+  {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s), 16);
+    feed(Buffer.concat([frame("y".repeat(40)), frame('{"id":2}')]));
+    check(eq(got, ['{"id":2}']), "컴패니언 입력: 너무 큰 메시지는 버리고 다음 것을 읽음", JSON.stringify(got));
+  }
+  for (const size of [1000, 64 * 1024, stream.length]) {
+    const got = [];
+    const feed = createNativeReader((s) => got.push(s));
+    for (let i = 0; i < stream.length; i += size) feed(stream.subarray(i, i + size));
+    check(eq(got, msgs), `컴패니언 입력: ${size}바이트 조각으로 나눠 와도 메시지가 그대로`, `${got.length}개`);
+  }
+  // 6MB 메시지를 64KB 조각으로 받아도 오래 걸리지 않는다 (조각마다 전체를 다시 이어 붙이지 않음)
+  const t0 = performance.now();
+  const feed = createNativeReader(() => {});
+  for (let n = 0; n < 20; n++) for (let i = 0; i < stream.length; i += 64 * 1024) feed(stream.subarray(i, i + 64 * 1024));
+  const ms = performance.now() - t0;
+  check(ms < 2000, "컴패니언 입력: 큰 메시지 20개를 2초 안에 읽음", `${Math.round(ms)}ms`);
 }
 
 // ---------- 엔진 다시 시도 기준 ----------

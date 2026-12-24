@@ -1,0 +1,38 @@
+# CI: 푸시와 PR마다 타입 검사, 단위 시험, 빌드를 돌린다.
+# test:safety(Windows 전용)와 브라우저 e2e(컴패니언·ffmpeg 필요)는 넣지 않는다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Build (public)
+        run: npm run build
+      - name: Build (personal)
+        run: npm run build:personal
