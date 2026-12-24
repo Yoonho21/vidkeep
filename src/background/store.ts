@@ -5,6 +5,7 @@
 import type { DetectedMedia, HttpCheckpoint, JobInfo, QueueItem, Settings } from "../shared/types";
 import { ACTIVE_STATES, DEFAULT_SETTINGS, SETTING_LIMITS } from "../shared/types";
 import { api } from "../shared/util";
+import { createSaveScheduler } from "./save-scheduler";
 
 export interface TabMeta {
   title?: string;
@@ -115,12 +116,33 @@ export function onChange(l: ChangeListener) {
 
 /** 상태 변화를 묶어 저장소에 쓰는 간격 */
 const SAVE_DEBOUNCE_MS = 300;
-let saveTimer: any;
+/** 변화가 계속 와도(여러 작업의 진행 소식) 이 시간 안에는 한 번 저장한다. 이어받기 지점이 디스크에 남게 */
+const SAVE_MAX_WAIT_MS = 2000;
+const saveScheduler = createSaveScheduler(() => void save(), { debounceMs: SAVE_DEBOUNCE_MS, maxWaitMs: SAVE_MAX_WAIT_MS });
 export function changed(tabId?: number) {
   for (const l of listeners) l(tabId);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS);
+  saveScheduler.request();
 }
+
+/** storage.local에 마지막으로 쓴 내용 (같으면 다시 쓰지 않는다) */
+const lastLocal: Record<string, string> = {};
+/** 지난번과 내용이 다른 항목만 storage.local에 쓴다 */
+async function setLocalIfChanged(items: Record<string, unknown>) {
+  const patch: Record<string, unknown> = {};
+  const texts: Record<string, string> = {};
+  for (const [k, v] of Object.entries(items)) {
+    const text = JSON.stringify(v);
+    if (lastLocal[k] === text) continue;
+    patch[k] = v;
+    texts[k] = text;
+  }
+  if (!Object.keys(patch).length) return;
+  await api.storage.local.set(patch);
+  Object.assign(lastLocal, texts);
+}
+
+/** 디스크에 남기는 끝난 작업 기록의 최대 수 */
+const HISTORY_MAX = 50;
 
 async function save() {
   const media: Record<string, DetectedMedia[]> = {};
@@ -131,14 +153,18 @@ async function save() {
   const jobs = [...state.jobs.values()];
   try {
     await api.storage.session.set({ media, child, meta, jobs, queue: state.queue });
-    // 대기열은 브라우저를 다시 켜도 남도록 로컬에도 (안전한 헤더만, 시크릿 창 것은 빼고)
-    await api.storage.local.set({ queue: state.queue.filter((q) => !q.incognito).map(diskSafe) });
-    // 끝난 작업 기록은 다음 실행에도 보이도록 (헤더 없이) 로컬에 최대 50개 (시크릿 창 것은 빼고)
+    // 끝난 작업 기록은 다음 실행에도 보이도록 (헤더 없이) 로컬에 최대 HISTORY_MAX개 (시크릿 창 것은 빼고)
     const history = jobs
       .filter((j) => j.state === "done" && !j.incognito)
-      .slice(-50)
+      .slice(-HISTORY_MAX)
       .map(({ blobUrl, opfsName, src, ...rest }) => rest);
-    await api.storage.local.set({ history, unfinished: unfinishedToKeep(jobs) });
+    // 디스크에는 바뀐 항목만 쓴다 (진행률만 바뀐 동안 대기열·기록을 다시 쓰지 않게)
+    await setLocalIfChanged({
+      // 대기열은 브라우저를 다시 켜도 남도록 로컬에도 (안전한 헤더만, 시크릿 창 것은 빼고)
+      queue: state.queue.filter((q) => !q.incognito).map(diskSafe),
+      history,
+      unfinished: unfinishedToKeep(jobs),
+    });
   } catch (e) {
     console.warn("[VidKeep] 상태 저장 실패", e);
   }

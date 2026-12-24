@@ -392,3 +392,57 @@ export function mcpPipeName() {
   return `\\\\.\\pipe\\vidkeep-mcp-${user}`;
 }
 export const MCP_TOKEN_FILE = path.join(STORE_DIR, "mcp-token");
+
+/** 브라우저가 컴패니언에 보내는 메시지의 최대 크기 (Chrome 문서: 64 MiB). 이보다 크다고 하면 그 메시지를 버린다 */
+export const NATIVE_MESSAGE_MAX = 64 * 1024 * 1024;
+
+/**
+ * 네이티브 메시징 입력 읽기: [4바이트 길이(LE)][UTF-8 JSON]이 이어서 온다.
+ * 길이를 알면 그 크기의 버퍼를 한 번 만들고, 들어오는 조각을 그 자리에 바로 복사한다.
+ * (조각마다 버퍼 전체를 다시 이어 붙이면 큰 메시지에서 복사량이 크기의 제곱으로 는다)
+ * onMessage: 메시지 본문(문자열)을 받는다. 돌려주는 함수에 stdin 조각을 넘긴다.
+ */
+export function createNativeReader(onMessage, max = NATIVE_MESSAGE_MAX) {
+  const head = Buffer.alloc(4);
+  let headFill = 0;
+  /** 채우는 중인 본문 (null: 길이 머리를 기다리는 중) */
+  let body = null;
+  let bodyFill = 0;
+  /** 너무 커서 버리는 중인 남은 바이트 수 */
+  let skip = 0;
+  return (chunk) => {
+    let i = 0;
+    while (i < chunk.length) {
+      if (skip) {
+        const k = Math.min(skip, chunk.length - i);
+        skip -= k;
+        i += k;
+        continue;
+      }
+      if (!body) {
+        const k = Math.min(4 - headFill, chunk.length - i);
+        chunk.copy(head, headFill, i, i + k);
+        headFill += k;
+        i += k;
+        if (headFill < 4) return;
+        headFill = 0;
+        const len = head.readUInt32LE(0);
+        if (len > max) {
+          skip = len;
+          continue;
+        }
+        body = Buffer.allocUnsafe(len);
+        bodyFill = 0;
+      }
+      const k = Math.min(body.length - bodyFill, chunk.length - i);
+      chunk.copy(body, bodyFill, i, i + k);
+      bodyFill += k;
+      i += k;
+      if (bodyFill === body.length) {
+        const done = body;
+        body = null;
+        onMessage(done.toString("utf8"));
+      }
+    }
+  };
+}
