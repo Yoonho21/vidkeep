@@ -6,6 +6,8 @@ import type { DetectedMedia, Variant } from "./types";
 
 export type AudioFormat = "m4a" | "mp3";
 const AUDIO_PREFIX = "aud-";
+/** 음성만 받는 선택지의 id (예: "aud-m4a") */
+export const audioChoiceId = (f: AudioFormat) => AUDIO_PREFIX + f;
 const AUDIO_LABEL: Record<AudioFormat, string> = { m4a: "음성만 · M4A (원본 음질)", mp3: "음성만 · MP3" };
 
 /** 음성만 받을 수 있는가 (단일 파일은 음성을 따로 뽑지 않는다) */
@@ -21,7 +23,7 @@ export function choicesOf(m: DetectedMedia): Variant[] {
   // 음성 트랙만 있는 미디어(라디오 등)는 원래 목록 그대로
   if (!video.length || !canAudio(m)) return m.variants;
   const formats: AudioFormat[] = __PERSONAL__ ? ["m4a", "mp3"] : ["m4a"];
-  return [...video, ...formats.map((f) => ({ id: AUDIO_PREFIX + f, label: AUDIO_LABEL[f], audioOnly: true, audioFormat: f }))];
+  return [...video, ...formats.map((f) => ({ id: audioChoiceId(f), label: AUDIO_LABEL[f], audioOnly: true, audioFormat: f }))];
 }
 
 /**

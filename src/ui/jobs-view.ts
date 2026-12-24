@@ -1,6 +1,6 @@
 // "다운로드" 탭의 항목, 검색·필터·정렬
 import type { JobInfo } from "../shared/types";
-import { ACTIVE_STATES } from "../shared/types";
+import { ACTIVE_STATES, isDefaultVariantLabel } from "../shared/types";
 import { estimatedTotalBytes, etaSeconds, formatBytes, formatDuration } from "../shared/util";
 import { $, call, el, thumb, toast } from "./dom";
 
@@ -83,7 +83,7 @@ export function jobItem(j: JobInfo, queuePos?: number) {
   const details: (string | HTMLElement)[] = [];
   // 녹화 중: 녹화 시간 (팝업이 1초마다 고쳐 쓴다, tickRecordingTimes)
   if (downloading && j.live && j.startedAt) details.push(recTime(j.startedAt));
-  if (j.variantLabel && j.variantLabel !== "기본") details.push(j.variantLabel);
+  if (!isDefaultVariantLabel(j.variantLabel)) details.push(j.variantLabel!);
   if (j.state === "queued") details.push(queuePos ? `${queuePos}번째 순서` : "순서를 기다리는 중");
   if (downloading && j.bytes) {
     const total = estimatedTotalBytes({ ...j, percent: pct });

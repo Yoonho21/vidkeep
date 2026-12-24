@@ -1,10 +1,10 @@
 // AI(MCP) 연결: 컴패니언이 로컬 통로로 받은 AI 요청({ev:"mcp"})을 처리하고 mcpReply로 답한다 (개인용 빌드).
 // 설정의 "AI 에이전트 연결 허용"(aiControl)이 켜져 있을 때만 컴패니언이 통로를 연다.
 // AI가 시작한 다운로드는 저장 창을 띄우지 않고 기본 폴더(다운로드 폴더 아래 하위 폴더)에 받는다.
-import { bestAtOrBelow, choicesOf, resolveChoice } from "../shared/choices";
+import { audioChoiceId, bestAtOrBelow, choicesOf, resolveChoice } from "../shared/choices";
 import type { AiStatus } from "../shared/messages";
 import type { DetectedMedia, JobInfo, Settings, Variant } from "../shared/types";
-import { ACTIVE_STATES } from "../shared/types";
+import { ACTIVE_STATES, SUBFOLDER_MAX_LENGTH } from "../shared/types";
 import { api, etaSeconds, safeUrl } from "../shared/util";
 import { companionCall, onCompanionEvent } from "./companion";
 import { assertDownloadable, cancelJob, clearFinished, enqueue, removeJob, retryJob, stopLive } from "./jobs";
@@ -169,7 +169,7 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
         (patch as any)[k] = v;
       }
       if ("container" in patch && patch.container !== "mp4" && patch.container !== "mkv") throw new Error("container는 mp4 또는 mkv여야 합니다.");
-      if ("subfolder" in patch && (typeof patch.subfolder !== "string" || patch.subfolder.length > 100)) throw new Error("subfolder는 100자 이하의 글자여야 합니다.");
+      if ("subfolder" in patch && (typeof patch.subfolder !== "string" || patch.subfolder.length > SUBFOLDER_MAX_LENGTH)) throw new Error(`subfolder는 ${SUBFOLDER_MAX_LENGTH}자 이하의 글자여야 합니다.`);
       if ("preferredAudioLang" in patch && (typeof patch.preferredAudioLang !== "string" || !/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(patch.preferredAudioLang))) throw new Error("preferredAudioLang은 ko, en, ja 같은 언어 코드여야 합니다.");
       if ("notify" in patch && typeof patch.notify !== "boolean") throw new Error("notify는 true 또는 false여야 합니다.");
       await setSettings(patch);
@@ -267,7 +267,7 @@ function chooseVariant(m: DetectedMedia, a: Record<string, any>): { v: Variant; 
   }
   if (audioOnly) {
     // 음성 형식 선택지(음성만 · M4A)가 있으면 그것, 없으면 음성 전용 화질
-    const choice = choicesOf(m).find((x) => x.id === "aud-m4a");
+    const choice = choicesOf(m).find((x) => x.id === audioChoiceId("m4a"));
     const ao = choice ? resolveChoice(m, choice.id) : m.variants.find((x) => x.audioOnly);
     return { v: ao ?? m.variants[0], audioOnly: true };
   }
