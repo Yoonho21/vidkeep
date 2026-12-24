@@ -23,7 +23,7 @@ import {
   stopLive,
   suggestSave,
 } from "./jobs";
-import { changed, clearTab, isPrivateTab, notePrivateTab, onChange, removeTab, restore, sameSpace, setSettings, state, tabMedia } from "./store";
+import { changed, clearTab, isPrivateTab, notePrivateTab, onChange, removeTab, restore, sameSpace, setSettings, state, tabMedia, toPublicJob } from "./store";
 import { autoProbe, detectYouTube, scanOpenYouTubeTabs } from "./youtube";
 import { COMPANION_LONG_TIMEOUT_MS, COMPANION_MISSING, companionCall } from "./companion";
 import { queueAdd, queueAddAll, queueClear, queueMove, queueRemove, queueSetVariant, queueStart, queueView } from "./queue";
@@ -123,7 +123,7 @@ function uiState(tabId: number): UiState {
   const jobs = [...state.jobs.values()]
     .filter((j) => sameSpace(j, incognito))
     .sort((a, b) => b.createdAt - a.createdAt)
-    .map(({ src, blobUrl, opfsName, lastBytes, lastTick, ...j }) => j);
+    .map(toPublicJob);
   return {
     tabId,
     media: media.map((m) => ({ ...m, headers: [], recording: !!recordingOf(tabId, m) || undefined })),

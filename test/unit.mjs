@@ -32,6 +32,7 @@ export { blockedReasonFor } from "./src/background/site-rules";
 export { createSaveScheduler } from "./src/background/save-scheduler";
 export { DEFAULT_SETTINGS, SETTING_LIMITS } from "./src/shared/types";
 export { backoffMs, isPermanentHttpError } from "./src/engine/limits";
+export { toHistoryJob, toPublicJob } from "./src/background/store";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -327,6 +328,15 @@ check(eq([400, 403, 404, 408, 416, 429, 499, 500, 503].map(m.isPermanentHttpErro
   check(m.estimatedTotalBytes(job) === 400 && m.etaSeconds(job) === 30, "남은 시간: 25%에 100바이트, 초당 10바이트면 30초");
   check(m.etaSeconds({ ...job, percent: 0.4 }) === undefined, "남은 시간: 진행률이 너무 낮으면 어림하지 않음");
   check(m.etaSeconds({ ...job, live: true }) === undefined && m.etaSeconds({ ...job, state: "muxing" }) === undefined, "남은 시간: 생방송·받는 중이 아니면 없음");
+}
+
+// ---------- 작업을 내보내는 모양 ----------
+{
+  const job = { jobId: "j1", state: "downloading", bytes: 5, createdAt: 1, src: { url: "u", headers: [["Cookie", "x"]] }, checkpoint: { mode: "seq", size: 5 }, resumeName: "vkr-j1", blobUrl: "blob:x", lastTick: 3, variantId: "v" };
+  const pub = m.toPublicJob(job);
+  check(eq(Object.keys(pub).sort(), ["bytes", "createdAt", "jobId", "state"]), "작업 내보내기: 화면에는 JobInfo 필드만", JSON.stringify(pub));
+  const hist = m.toHistoryJob(job);
+  check(!("src" in hist) && !("blobUrl" in hist) && !("lastTick" in hist) && hist.resumeName === "vkr-j1", "작업 내보내기: 기록에는 헤더(src)와 이번 실행의 임시 값이 없음", JSON.stringify(hist));
 }
 
 function throws(fn) {
