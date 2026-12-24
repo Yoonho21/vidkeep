@@ -93,7 +93,9 @@ async function runOp(op: string, a: Record<string, any>): Promise<unknown> {
       return listTabs(!!a.all);
     case "list_media": {
       const tabId = await resolveTab(a.tabId);
-      return { tabId, media: [...tabMedia(tabId).values()].map((m) => mediaView(tabId, m)) };
+      // 대기열 순서를 한 번만 계산한다 (영상마다 대기열을 다시 훑지 않게)
+      const positions = new Map(queueView().map((q, i) => [`${q.tabId}|${q.mediaId}`, i + 1]));
+      return { tabId, media: [...tabMedia(tabId).values()].map((m) => mediaView(tabId, m, positions)) };
     }
     case "download_media": {
       const tabId = await resolveTab(a.tabId);
@@ -280,8 +282,8 @@ function chooseVariant(m: DetectedMedia, a: Record<string, any>): { v: Variant; 
   return { v: video[0] ?? m.variants[0], audioOnly: false };
 }
 
-function mediaView(tabId: number, m: DetectedMedia) {
-  const q = findQueued(tabId, m.id);
+/** positions: 대기열 순서 ("탭|영상" → 1부터) */
+function mediaView(tabId: number, m: DetectedMedia, positions: Map<string, number>) {
   return {
     mediaId: m.id,
     title: m.title || state.meta.get(tabId)?.title,
@@ -292,7 +294,7 @@ function mediaView(tabId: number, m: DetectedMedia) {
     downloadable: !m.drm && !m.blockedReason,
     reason: m.drm ? m.drmReason ?? "DRM" : m.blockedReason,
     variants: choicesOf(m).map((v) => ({ variantId: v.id, label: v.label, height: v.height, audioOnly: !!v.audioOnly })),
-    queuedPosition: q ? queueView().findIndex((x) => x.qid === q.qid) + 1 : undefined,
+    queuedPosition: positions.get(`${tabId}|${m.id}`),
   };
 }
 
