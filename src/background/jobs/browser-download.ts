@@ -106,19 +106,22 @@ function ensurePolling() {
       pollTimer = undefined;
       return;
     }
+    let moved = false;
     // 다운로드 상태를 한꺼번에 묻는다 (작업마다 차례로 기다리지 않게)
     const items = await Promise.all(list.map((j) => findDownload(j.downloadId!)));
     for (const [i, j] of list.entries()) {
       const d = items[i];
       if (!d) continue;
-      if (j.kind === "http" && j.state === "downloading") {
+      if (j.kind === "http" && j.state === "downloading" && d.bytesReceived !== j.bytes) {
         trackSpeed(j, d.bytesReceived);
         j.bytes = d.bytesReceived;
         j.percent = d.totalBytes > 0 ? (d.bytesReceived / d.totalBytes) * 100 : undefined;
+        moved = true;
       }
       onDownloadState(j, d.state, d.error);
     }
-    changed();
+    // 받은 양이 그대로면 알리지 않는다 (상태가 바뀌면 onDownloadState 쪽에서 알린다)
+    if (moved) changed();
   }, POLL_INTERVAL_MS);
 }
 

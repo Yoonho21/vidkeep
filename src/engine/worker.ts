@@ -1,15 +1,16 @@
 // 다운로드 엔진 워커: 작업 계획(JobPlan)을 받아 세그먼트를 병렬로 받고, 기록하고, 합친다.
 import type { WorkerIn, WorkerOut } from "../shared/messages";
 import type { HttpCheckpoint, JobPlan, JobState, SegmentRef, TrackPlan } from "../shared/types";
-import { CANCELED_ERROR } from "../shared/types";
+import { CANCELED_ERROR, SETTING_LIMITS } from "../shared/types";
 import { parseHlsMediaText } from "../shared/manifest";
 import { sleep } from "../shared/util";
+import { LIVE_DEFAULT_TARGET_SEC, LIVE_FLUSH_MS, LIVE_POLL_FRACTION, LIVE_POLL_MIN_MS, LOOKAHEAD_MAX, LOOKAHEAD_PER_CONNECTION, PROGRESS_INTERVAL_MS } from "./limits";
 import { AbortedError, decryptAes128, fetchBytes, FetchCtx, HttpError, ivBytes } from "./fetcher";
 import { downloadHttpFile } from "./http-file";
 import { orderedPipeline } from "./pipeline";
 import { createSink, removeOpfs, SinkFile } from "./opfs";
 import { remux } from "./remux";
-import { sniff, TrackSink } from "./track-sink";
+import { sniff, SNIFF_BYTES, TrackSink } from "./track-sink";
 
 const post = (m: WorkerOut) => (self as any).postMessage(m);
 
@@ -47,7 +48,7 @@ class Progress {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.flush();
-    }, 400);
+    }, PROGRESS_INTERVAL_MS);
   }
   flush() {
     post({
@@ -102,9 +103,9 @@ async function downloadTrack(plan: JobPlan, track: TrackPlan, sink: TrackSink, p
   let skipped = 0;
   // 녹화 중에는 몇 초마다 디스크에 확실히 써 둔다 (브라우저가 갑자기 꺼져도 다시 켤 때 복구할 수 있게)
   let lastFlush = Date.now();
-  const conc = Math.max(1, Math.min(16, plan.segmentConcurrency));
+  const conc = Math.max(1, Math.min(SETTING_LIMITS.segmentConcurrency[1], plan.segmentConcurrency));
   // 조각이 1~10MB 정도라 미리 받아 두는 양을 32개로 묶어 메모리를 제한한다
-  const lookahead = Math.min(32, conc * 3);
+  const lookahead = Math.min(LOOKAHEAD_MAX, conc * LOOKAHEAD_PER_CONNECTION);
 
   const consumeList = async (segs: SegmentRef[]) => {
     await orderedPipeline(
@@ -129,7 +130,7 @@ async function downloadTrack(plan: JobPlan, track: TrackPlan, sink: TrackSink, p
         } else {
           if (v.init) sink.writeInit(v.init.key, v.init.data);
           sink.write(v.data);
-          if (plan.live && Date.now() - lastFlush > 5000) {
+          if (plan.live && Date.now() - lastFlush > LIVE_FLUSH_MS) {
             sink.file.flush();
             lastFlush = Date.now();
           }
@@ -146,7 +147,7 @@ async function downloadTrack(plan: JobPlan, track: TrackPlan, sink: TrackSink, p
   if (plan.live && track.livePlaylist) {
     let lastSeq = track.segments.length ? track.segments[track.segments.length - 1].seq : -1;
     let failures = 0;
-    const waitMs = Math.max(1000, (track.targetDuration ?? 6) * 500);
+    const waitMs = Math.max(LIVE_POLL_MIN_MS, (track.targetDuration ?? LIVE_DEFAULT_TARGET_SEC) * 1000 * LIVE_POLL_FRACTION);
     while (!run.stopLive && !run.ac.signal.aborted) {
       await sleep(waitMs);
       if (run.stopLive || run.ac.signal.aborted) break;
@@ -337,7 +338,7 @@ async function recoverJob(jobId: string, roles: TrackSink["role"][], ext: string
       temp.push(f);
       if (!f.persistent || !f.size || !f.readAt) continue;
       const s = new TrackSink(f, roles[i]);
-      s.container = sniff(f.readAt(0, 4096));
+      s.container = sniff(f.readAt(0, SNIFF_BYTES));
       if (s.container === "fmp4") {
         const n = completeLength(f);
         if (n < f.size) f.truncate(n);

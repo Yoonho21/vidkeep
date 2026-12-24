@@ -3,8 +3,9 @@
 // 쿠키가 들어 있을 수 있는 헤더는 storage.local(디스크)에 절대 쓰지 않는다.
 // 시크릿 창의 작업·대기열은 일반 창 목록과 나누고, 디스크에 쓰지 않으며, 시크릿 창을 모두 닫으면 지운다.
 import type { DetectedMedia, HttpCheckpoint, JobInfo, QueueItem, Settings } from "../shared/types";
-import { ACTIVE_STATES, DEFAULT_SETTINGS } from "../shared/types";
+import { ACTIVE_STATES, DEFAULT_SETTINGS, SETTING_LIMITS } from "../shared/types";
 import { api } from "../shared/util";
+import { createSaveScheduler } from "./save-scheduler";
 
 export interface TabMeta {
   title?: string;
@@ -45,6 +46,43 @@ export interface JobInternal extends JobInfo {
   recoverPlan?: { roles: ("muxed" | "video" | "audio")[]; ext: string; audioOnly: boolean };
 }
 
+// ---------- 작업을 밖으로 내보내는 모양 ----------
+/** 화면(UI)에 보내는 작업 필드. JobInfo의 필드를 빠짐없이 적는다 (빠지면 아래 타입 검사가 실패한다) */
+const PUBLIC_JOB_KEYS = [
+  "jobId", "mediaId", "tabId", "title", "filename", "kind", "variantLabel", "state", "percent", "bytes", "speed",
+  "segmentsDone", "segmentsTotal", "live", "startedAt", "recovering", "error", "downloadId", "localPath", "targetPath",
+  "createdAt", "finishedAt", "warnings", "thumbnail", "byAi", "incognito", "interrupted",
+] as const satisfies readonly (keyof JobInfo)[];
+type MissingPublicKey = Exclude<keyof JobInfo, (typeof PUBLIC_JOB_KEYS)[number]>;
+const allPublicKeysListed: [MissingPublicKey] extends [never] ? true : MissingPublicKey = true;
+void allPublicKeysListed;
+
+/** 화면에 보내는 모양: JobInfo 필드만 (이어받기 정보·헤더 같은 내부 필드는 보내지 않는다) */
+export function toPublicJob(j: JobInternal): JobInfo {
+  const out: Record<string, unknown> = {};
+  for (const k of PUBLIC_JOB_KEYS) if (j[k] !== undefined) out[k] = j[k];
+  return out as unknown as JobInfo;
+}
+
+/** 이번 실행 안에서만 뜻이 있는 필드 (엔진 임시 파일, 속도 계산 기준, 옮기는 중 표시). 디스크에 쓰지 않는다 */
+type RuntimeOnlyKey = "blobUrl" | "opfsName" | "lastBytes" | "lastTick" | "moving";
+function withoutRuntime(j: JobInternal): Omit<JobInternal, RuntimeOnlyKey> {
+  const { blobUrl, opfsName, lastBytes, lastTick, moving, ...rest } = j;
+  return rest;
+}
+
+/** 끝난 작업 기록으로 디스크에 남기는 모양 (요청 헤더가 든 src는 뺀다) */
+export function toHistoryJob(j: JobInternal) {
+  const { src, ...rest } = withoutRuntime(j);
+  return rest;
+}
+
+/** 끝나지 않은 작업으로 디스크에 남기는 모양 (src의 헤더는 디스크에 써도 되는 것만) */
+function toUnfinishedJob(j: JobInternal) {
+  const rest = withoutRuntime(j);
+  return { ...rest, src: rest.src && safeMedia(rest.src) };
+}
+
 export interface QueueInternal extends QueueItem {
   /** 담을 당시의 미디어 정보 (탭을 닫거나 옮겨도 받을 수 있게) */
   src: DetectedMedia;
@@ -66,7 +104,7 @@ function unfinishedToKeep(jobs: JobInternal[]) {
     // yt-dlp 녹화(kind youtube)는 브라우저와 따로 이어지므로 남겨 두었다가 다시 켜면 이어 본다
     // 브라우저 녹화도 남겨 두었다가 다시 켜면 그때까지 녹화한 부분을 복구한다 (recoverPlan)
     .filter((j) => !j.incognito && (!j.live || j.kind === "youtube" || !!j.recoverPlan) && j.src && (ACTIVE_STATES.has(j.state) || (j.state === "error" && j.interrupted)))
-    .map(({ blobUrl, opfsName, lastBytes, lastTick, moving, src, ...rest }) => ({ ...rest, src: safeMedia(src!) }));
+    .map(toUnfinishedJob);
 }
 
 /** 다시 켠 뒤 이 작업을 받던 곳부터 이어받을 수 있는가 */
@@ -115,12 +153,33 @@ export function onChange(l: ChangeListener) {
 
 /** 상태 변화를 묶어 저장소에 쓰는 간격 */
 const SAVE_DEBOUNCE_MS = 300;
-let saveTimer: any;
+/** 변화가 계속 와도(여러 작업의 진행 소식) 이 시간 안에는 한 번 저장한다. 이어받기 지점이 디스크에 남게 */
+const SAVE_MAX_WAIT_MS = 2000;
+const saveScheduler = createSaveScheduler(() => void save(), { debounceMs: SAVE_DEBOUNCE_MS, maxWaitMs: SAVE_MAX_WAIT_MS });
 export function changed(tabId?: number) {
   for (const l of listeners) l(tabId);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS);
+  saveScheduler.request();
 }
+
+/** storage.local에 마지막으로 쓴 내용 (같으면 다시 쓰지 않는다) */
+const lastLocal: Record<string, string> = {};
+/** 지난번과 내용이 다른 항목만 storage.local에 쓴다 */
+async function setLocalIfChanged(items: Record<string, unknown>) {
+  const patch: Record<string, unknown> = {};
+  const texts: Record<string, string> = {};
+  for (const [k, v] of Object.entries(items)) {
+    const text = JSON.stringify(v);
+    if (lastLocal[k] === text) continue;
+    patch[k] = v;
+    texts[k] = text;
+  }
+  if (!Object.keys(patch).length) return;
+  await api.storage.local.set(patch);
+  Object.assign(lastLocal, texts);
+}
+
+/** 디스크에 남기는 끝난 작업 기록의 최대 수 */
+const HISTORY_MAX = 50;
 
 async function save() {
   const media: Record<string, DetectedMedia[]> = {};
@@ -131,14 +190,18 @@ async function save() {
   const jobs = [...state.jobs.values()];
   try {
     await api.storage.session.set({ media, child, meta, jobs, queue: state.queue });
-    // 대기열은 브라우저를 다시 켜도 남도록 로컬에도 (안전한 헤더만, 시크릿 창 것은 빼고)
-    await api.storage.local.set({ queue: state.queue.filter((q) => !q.incognito).map(diskSafe) });
-    // 끝난 작업 기록은 다음 실행에도 보이도록 (헤더 없이) 로컬에 최대 50개 (시크릿 창 것은 빼고)
+    // 끝난 작업 기록은 다음 실행에도 보이도록 (헤더 없이) 로컬에 최대 HISTORY_MAX개 (시크릿 창 것은 빼고)
     const history = jobs
       .filter((j) => j.state === "done" && !j.incognito)
-      .slice(-50)
-      .map(({ blobUrl, opfsName, src, ...rest }) => rest);
-    await api.storage.local.set({ history, unfinished: unfinishedToKeep(jobs) });
+      .slice(-HISTORY_MAX)
+      .map(toHistoryJob);
+    // 디스크에는 바뀐 항목만 쓴다 (진행률만 바뀐 동안 대기열·기록을 다시 쓰지 않게)
+    await setLocalIfChanged({
+      // 대기열은 브라우저를 다시 켜도 남도록 로컬에도 (안전한 헤더만, 시크릿 창 것은 빼고)
+      queue: state.queue.filter((q) => !q.incognito).map(diskSafe),
+      history,
+      unfinished: unfinishedToKeep(jobs),
+    });
   } catch (e) {
     console.warn("[VidKeep] 상태 저장 실패", e);
   }
@@ -210,9 +273,10 @@ export async function restore() {
 
 export async function setSettings(patch: Partial<Settings>) {
   const s = { ...state.settings, ...patch };
-  s.maxConcurrent = clampInt(s.maxConcurrent, 1, 8, 3);
-  s.segmentConcurrency = clampInt(s.segmentConcurrency, 1, 12, 6);
-  s.minSizeKB = clampInt(s.minSizeKB, 0, 100000, 300);
+  for (const key of Object.keys(SETTING_LIMITS) as (keyof typeof SETTING_LIMITS)[]) {
+    const [lo, hi] = SETTING_LIMITS[key];
+    s[key] = clampInt(s[key], lo, hi, DEFAULT_SETTINGS[key]);
+  }
   s.aiControl = !!s.aiControl;
   s.autoYtdlp = !!s.autoYtdlp;
   state.settings = s;

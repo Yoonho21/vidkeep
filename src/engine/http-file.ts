@@ -6,6 +6,7 @@ import type { HeaderList, HttpCheckpoint } from "../shared/types";
 import { sleep } from "../shared/util";
 import { AbortedError, fetchBytes, HttpError } from "./fetcher";
 import type { SinkFile } from "./opfs";
+import { backoffMs, FILE_RETRY_BASE_MS, FILE_RETRY_MAX_MS, isPermanentHttpError, PIECE_RETRY_WAIT_MS, STALL_MS } from "./limits";
 
 export interface HttpFileOpts {
   headers: HeaderList;
@@ -110,7 +111,8 @@ async function probe(url: string, sink: SinkFile, o: HttpFileOpts): Promise<Prob
     const res = await fetch(url, { headers: makeHeaders(o.headers, `bytes=0-${PROBE_BYTES - 1}`), signal: sig, credentials: o.credentials ?? "include", cache: "no-store" });
     if (!res.ok) {
       res.body?.cancel().catch(() => {});
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 && res.status !== 416) throw new HttpError(res.status, url);
+      // 416(범위 요청 거부)은 나눠 받기만 안 되는 것이므로 한 연결로 받는다
+      if (isPermanentHttpError(res.status) && res.status !== 416) throw new HttpError(res.status, url);
       return { kind: "sequential" };
     }
     const cr = res.headers.get("content-range")?.match(/^bytes\s+0-(\d+)\/(\d+)$/i);
@@ -120,7 +122,7 @@ async function probe(url: string, sink: SinkFile, o: HttpFileOpts): Promise<Prob
     }
     const total = Number(cr[2]);
     const expect = Number(cr[1]) + 1;
-    const got = await pump(res, sink, 0, ac, 30000, (n) => o.onBytes(n));
+    const got = await pump(res, sink, 0, ac, STALL_MS, (n) => o.onBytes(n));
     if (got !== expect) {
       sink.truncate(0);
       return { kind: "sequential" };
@@ -164,7 +166,7 @@ async function parallelRest(url: string, sink: SinkFile, o: HttpFileOpts, conns:
         data = await fetchBytes(url, { headers: o.headers, signal, onBytes: o.onBytes, credentials: o.credentials }, p);
         if (data.length === p.length) break;
         if (attempt >= 2) throw new Error(`조각 크기가 맞지 않습니다 (${data.length}/${p.length})`);
-        await sleep(500);
+        await sleep(PIECE_RETRY_WAIT_MS);
       }
       sink.write(data, p.offset);
       if (sink.persistent) {
@@ -202,7 +204,7 @@ async function sequential(url: string, sink: SinkFile, o: HttpFileOpts) {
       const cr = res.headers.get("content-range")?.match(/\/(\d+)$/);
       total = cr ? Number(cr[1]) : total ?? (Number(res.headers.get("content-length")) || undefined);
       let lastCp = sink.size;
-      await pump(res, sink, sink.size, ac, 30000, (n) => {
+      await pump(res, sink, sink.size, ac, STALL_MS, (n) => {
         o.onBytes(n);
         if (total) o.onPercent((sink.size / total) * 100);
         if (sink.persistent && sink.size - lastCp >= SEQ_CHECKPOINT_BYTES) {
@@ -215,9 +217,9 @@ async function sequential(url: string, sink: SinkFile, o: HttpFileOpts) {
       return;
     } catch (e: any) {
       if (o.signal.aborted) throw new AbortedError();
-      if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) throw e;
+      if (e instanceof HttpError && isPermanentHttpError(e.status)) throw e;
       if (++failures > 5) throw e;
-      await sleep(Math.min(1000 * 2 ** failures, 10000));
+      await sleep(backoffMs(failures, FILE_RETRY_BASE_MS, FILE_RETRY_MAX_MS));
     }
   }
 }
