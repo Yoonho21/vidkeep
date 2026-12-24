@@ -29,6 +29,7 @@ export { ytVideoId } from "./src/background/youtube";
 export { choicesOf, resolveChoice } from "./src/shared/choices";
 export * from "./src/shared/wav";
 export { blockedReasonFor } from "./src/background/site-rules";
+export { createSaveScheduler } from "./src/background/save-scheduler";
 `;
 const out = await esbuild.build({
   stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -216,6 +217,49 @@ check(eq([...m.MEDIA_EXTS].sort(), [...COMPANION_MEDIA_EXTS].sort()), "영상 �
   } catch (e) {
     if (e?.code !== "ENOENT") check(false, "ffprobe로 WAV 읽기", String(e?.message ?? e));
   }
+}
+
+// ---------- 상태 저장 시점 ----------
+{
+  // 가짜 시계: 타이머를 시각 순서대로 돌린다
+  let clock = 0;
+  let timers = [];
+  const fake = {
+    now: () => clock,
+    setTimer: (fn, ms) => {
+      const t = { at: clock + ms, fn };
+      timers.push(t);
+      return t;
+    },
+    clearTimer: (t) => (timers = timers.filter((x) => x !== t)),
+  };
+  const advance = (ms) => {
+    const end = clock + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      timers = timers.filter((t) => t !== next);
+      clock = next.at;
+      next.fn();
+    }
+    clock = end;
+  };
+  let saves = [];
+  const s = m.createSaveScheduler(() => saves.push(clock), { debounceMs: 300, maxWaitMs: 2000, ...fake });
+  s.request();
+  advance(299);
+  check(saves.length === 0, "저장 시점: 디바운스 전에는 저장하지 않음");
+  advance(1);
+  check(eq(saves, [300]), "저장 시점: 조용하면 디바운스 뒤 한 번 저장", JSON.stringify(saves));
+  // 200ms마다 변화가 와도(작업 2개의 진행 소식) 2초 안에 저장한다
+  saves = [];
+  const start = clock;
+  for (let i = 0; i < 20; i++) {
+    s.request();
+    advance(200);
+  }
+  check(saves.length >= 1 && saves[0] - start <= 2000, "저장 시점: 변화가 계속 와도 최대 대기 시간 안에 저장", JSON.stringify(saves.map((x) => x - start)));
+  check(saves.every((x, i) => i === 0 || x - saves[i - 1] <= 2000), "저장 시점: 저장 사이 간격이 최대 대기 시간 이하", JSON.stringify(saves.map((x) => x - start)));
 }
 
 // ---------- 컴패니언 입력 읽기 (네이티브 메시징 틀) ----------
